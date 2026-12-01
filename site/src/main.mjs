@@ -242,6 +242,9 @@ function remember(f, r) {
 // ---------- routing ----------
 function currentPath() {
   const hs = location.hash.replace(/^#/, '');
+  // index.html's first-screen links point at #watch-early, so a click made before this script ran shows a note without
+  // any script; once the script runs it is the same held click as #/watch
+  if (hs === 'watch-early') return '/watch';
   let p = hs.startsWith('/') ? hs : location.pathname;
   try { p = decodeURIComponent(p); } catch { /* keep it as it is */ }
   return p.replace(/\/+$/, '') || '/';
