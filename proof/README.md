@@ -1,0 +1,43 @@
+# Proof log
+
+Real inputs only. Every release here was produced by someone else (OKX's `onchainos` CLI, mirrored as an independent channel, not affiliated with OKX), and every result is checked against something we don't control: the SHA-256 values OKX publishes in its own `checksums.txt`, and the digest GitHub computes for each release asset. This page is generated from the raw logs next to it by `node tools/proof-table.mjs`.
+
+**So far:** 2 release(s) published, 0 refused. 34 of 34 file download(s) through TapeRelay came back byte-identical to GitHub's own SHA-256. 0 failed block request(s) in 433 block(s). 0 miss(es), all listed below.
+
+## 1. Publishing: every file must equal the publisher's own SHA-256 before anything is recorded
+
+`tools/mirror-watch.mjs` downloads each new upstream release from GitHub and checks every file against a SHA-256 its publisher published: the binaries against OKX's own `checksums.txt`, and the files that list does not cover against GitHub's release digest. Only then are the files stored on TapeRelay and the release recorded on X Layer. Each file's record names the source it was checked against. Raw log: [cases.jsonl](cases.jsonl).
+
+| Upstream release | Published upstream | Files | Size | Publisher's SHA-256 checked | Recorded on X Layer | Result |
+|---|---|---|---|---|---|---|
+| [okx/onchainos-skills v4.6.12](https://github.com/okx/onchainos-skills/releases/tag/v4.6.12) | 2026-11-24 | 16 | 190.4 MB | 16/16 | [block 77,330,181](https://web3.okx.com/explorer/x-layer/tx/0xd508a897c8917a3eab9785efa4686cf9615b66cf164ebd45726747ddef94835e) | published |
+| [okx/onchainos-skills v4.6.13](https://github.com/okx/onchainos-skills/releases/tag/v4.6.13) | 2026-11-27 | 16 | 194.1 MB | 16/16 | [block 77,331,061](https://web3.okx.com/explorer/x-layer/tx/0x90990de2be17af62c2b68007a162ba53af494281ea021feb647a9860621e56a1) | published |
+
+## 2. Downloading: what a visitor gets
+
+`tools/proof-downloads.mjs` downloads files the way the release page does: each 1 MiB TapeRelay block is re-hashed on arrival, and the whole file is checked against the X Layer record. It then compares the bytes with the SHA-256 GitHub publishes for that asset, fetched fresh from api.github.com. Raw log: [downloads.jsonl](downloads.jsonl).
+
+**Every file of every release:**
+
+| Release | Checked on | Files | Byte-identical to GitHub's SHA-256 | Size | Blocks | Failed block requests | Served by |
+|---|---|---|---|---|---|---|---|
+| v4.6.12 | 2026-12-01 | 16 | 16/16 | 190.4 MB | 202 | 0 | relay1 ×202 |
+| v4.6.13 | 2026-12-01 | 16 | 16/16 | 194.1 MB | 203 | 0 | relay1 ×203 |
+
+**Every six hours since, from GitHub's servers:** the [proof-log workflow](https://github.com/iamdflame/unswappable/actions/workflows/proof-log.yml) downloads two files, rotating through every file of every release, and commits the result to the [proof-log branch](https://github.com/iamdflame/unswappable/blob/proof-log/proof/README.md). 1 scheduled run(s) so far, 2026-12-01 16:49 UTC to 2026-12-01 16:49 UTC: 2 of 2 file(s) matched.
+
+| Run | Release | File | Result | Time | Failed block requests |
+|---|---|---|---|---|---|
+| 2026-12-01 16:49 UTC | v4.6.12 | onchainos-armv7-unknown-linux-gnueabihf | match | 2.9 s | 0 |
+| 2026-12-01 16:49 UTC | v4.6.12 | onchainos-aarch64-unknown-linux-musl | match | 4.7 s | 0 |
+
+## 3. A node that lies
+
+[tamper-demo.txt](tamper-demo.txt) is an unedited run of `node bin/unswappable.mjs tamper-demo 1420.2.265`: one storage node is made to serve altered bytes, every altered object is refused because its SHA-256 no longer matches its name, and the genuine file is assembled from the other nodes and matches the X Layer record.
+
+## Misses and limits
+
+- **No misses yet**, in a small sample: 2 release(s) from one publisher. A refused release, a mismatched file, an unreadable channel or a failed block request will appear here as it happens. Nothing is removed from the raw logs.
+- **Who served the blocks:** relay1 ×433. The downloader asks nodes in order and moves on only when one fails, so the fallback shows up here only when a node is down. The tamper demo exercises it on purpose.
+- **TapeRelay is in its test period:** five nodes, all run by the TapeOut team.
+- **A match means the file is the one the publisher published**, not that the software is safe.
