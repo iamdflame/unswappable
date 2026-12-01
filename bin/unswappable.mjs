@@ -10,7 +10,7 @@ const HELP = `unswappable <command>
   tamper-demo <channel> [--version v] [--file name] [--bad-node relay1]
                                                  make one storage node lie; watch every altered block get refused
   publish <dir> --version v [--channel c] [--title t] [--notes file.md] [--source url]
-          [--checksums <url | file | github:owner/repo@tag>[,...]] [--checksums-url url] [--dry-run]
+          [--checksums <url | file | github:owner/repo@tag>[,...]] [--checksums-url url] [--no-viewer] [--dry-run]
                                                  publish a release (needs .env; --dry-run needs nothing)
   create-channel --name "Name" [--about text] [--homepage url] [--mirror-of "Project"] [--another] [--resume <channel>]
                                                  open a new channel on X Layer (needs .env and about 0.082 OKB)

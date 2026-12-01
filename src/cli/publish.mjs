@@ -211,6 +211,16 @@ export async function publish(dir, opt) {
   const est = (writeGas(releaseBytes.length) + writeGas(indexBytes)) * gasPrice;
   info(`X Layer writes: ${releasePath(version)} (${releaseBytes.length} B) and ${INDEX_PATH}: ${siteChunks} transaction(s), about ${Number(est) / 1e18} OKB at ${Number(gasPrice) / 1e9} gwei (estimate)`);
   info(`TapeRelay storage: ${mb(planned.reduce((a, p) => a + p.size, 0))} on ${servers.length} nodes (free during TapeRelay's test period: 5 GiB per circuit per node)`);
+  // After the release is recorded, the channel's page is brought up to date with this CLI's built viewer (files already on
+  // chain cost nothing). The plan counts those writes too, so the estimate is the whole publish; --no-viewer skips them.
+  if (ch && !opt['no-viewer']) {
+    const vplan = await planSitePublish({ chain: publicChain(), registry: SITE_REGISTRY, container: ch.container, files: await viewerFiles(), fallback: 'index.html' });
+    const changed = vplan.files.filter((f) => f.txs);
+    const vgas = changed.reduce((a, f) => a + writeGas(f.size), 0n) + (vplan.fallback?.txs ? writeGas((changed.find((f) => f.path === 'index.html') || vplan.files.find((f) => f.path === 'index.html'))?.size || 0) : 0n);
+    if (vplan.txs) info(`Channel page update (this CLI's release-page viewer): ${changed.map((f) => `${f.path} (${f.txs} tx)`).join(', ')}${vplan.fallback?.txs ? ', fallback index.html' : ''}: ${vplan.txs} transaction(s), about ${Number(vgas * gasPrice) / 1e18} OKB (skip with --no-viewer)`);
+    else info('Channel page: already up to date with this CLI\'s viewer (no transactions)');
+    info(`Total estimate: ${siteChunks + vplan.txs} transaction(s), about ${Number(est + vgas * gasPrice) / 1e18} OKB`);
+  }
   if (dry) { pass('dry run complete: nothing was sent'); return 0; }
 
   // 4. real publish
@@ -242,7 +252,7 @@ export async function publish(dir, opt) {
   const nextIndex = makeIndex({ ...index, releases: [...index.releases, entry], updatedAt: Math.floor(Date.now() / 1000) });
   await writeSiteFile({ chain: w, registry: SITE_REGISTRY, container, path: INDEX_PATH, contentType: 'application/json', bytes: encodeJson(nextIndex) });
   pass(`${INDEX_PATH} updated (${nextIndex.releases.length} release(s))`);
-  await publishViewer(w, container);
+  if (!opt['no-viewer']) await publishViewer(w, container);
   pass(`published ${version}: ${gatewayUrl(channel)}r/${encodeURIComponent(version)} (spent ${w.fmt(w.spent())})`);
   const { verify } = await import('./verify.mjs');
   return verify(channel, { version });
