@@ -5,7 +5,7 @@
 > Official download pages get swapped. JDownloader's links were repointed in May 2026 ("only the targets of the download links published here pointed to the wrong files"). EmEditor's site served a trojanized installer only to public visitors while its administrators saw the real one (Microsoft, December 2025: "split-view evasion"). Code signing and audits protect the code; nothing protects the page that hands it out.
 
 - **Live:** https://1419-2-265.tapekit.org/ (the product) · https://1420-2-265.tapekit.org/ (a real release channel: OKX's onchainos CLI, independent mirror, not affiliated with OKX)
-- **Proof on real releases:** 32 of 32 files of OKX's onchainos v4.6.12 and v4.6.13, downloaded back through TapeRelay, are byte-identical to the SHA-256 GitHub publishes for each asset. Misses and limits are listed beside the hits: [proof/README.md](proof/README.md)
+- **Proof on real releases:** 32 of 32 files of OKX's onchainos v4.6.12 and v4.6.13, downloaded back through TapeRelay, are byte-identical to the SHA-256 GitHub publishes for each asset. Misses and limits are listed beside the hits: [proof/README.md](proof/README.md). A GitHub Action re-checks two files every six hours from GitHub's own servers and logs hits and misses to the [proof-log branch](https://github.com/iamdflame/unswappable/blob/proof-log/proof/README.md).
 - **Check a channel yourself, no key and no wallet:** `node bin/unswappable.mjs verify 1420.2.265`
 
 ```mermaid
@@ -31,10 +31,10 @@ flowchart LR
 
 ## Try it
 
-Install the CLI from its own release (shipped through Unswappable: [v0.1.0 on the product's channel](https://1419-2-265.tapekit.org/#/r/v0.1.0)):
+Install the CLI from its own release (shipped through Unswappable: [v0.1.1 on the product's channel](https://1419-2-265.tapekit.org/#/r/v0.1.1)):
 
 ```bash
-npm i -g https://github.com/iamdflame/unswappable/releases/download/v0.1.0/unswappable-0.1.0.tgz
+npm i -g https://github.com/iamdflame/unswappable/releases/download/v0.1.1/unswappable-0.1.1.tgz
 unswappable verify 1420.2.265
 ```
 
