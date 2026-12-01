@@ -726,12 +726,14 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
   if (hold) { try { history.replaceState(null, '', `${location.pathname}${location.search}#/`); } catch { /* sandboxed frame */ } }
   const showFacts = (hf, cs) => {
     const r = self.ui?.result?.(), rec = recordOf(cs, hf.entry.version)?.result;
-    clear(facts).append(
+    // Element.append() turns a null into the text "null", so the optional rows are filtered out first
+    clear(facts).append(...[
       h('p', {}, h('span', { class: 'k' }, 'File'), h('code', {}, hf.f.name)),
       h('p', {}, h('span', { class: 'k' }, 'Blocks'), `${plural(blocksOf(hf.f.size), 'block')} of 1 MiB, each named by its SHA-256`),
       h('p', { class: 'sha' }, h('span', { class: 'k' }, 'SHA-256'), h('code', { class: 'hex', title: hf.f.sha256 }, hexGroups(hf.f.sha256))),
       rec?.ok ? h('p', {}, h('span', { class: 'k' }, 'Record'), 'Recorded in block ', ext(explorerBlock(rec.block), fmtN(rec.block)), ' by transaction ', ext(okxExplorerTx(rec.tx), h('code', {}, shortHash(rec.tx, 6))), ', never rewritten') : null,
-      r ? h('p', {}, h('span', { class: 'k' }, 'Served by'), servedText(r.servedBy)) : null);
+      r ? h('p', {}, h('span', { class: 'k' }, 'Served by'), servedText(r.servedBy)) : null,
+    ].filter(Boolean));
   };
   const build = (hf, cs) => {
     const { f, x, entry } = hf, n = blocksOf(f.size);
