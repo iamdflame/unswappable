@@ -246,6 +246,17 @@ function progressOf(cs) {
   return { rows, passed, failed: failed >= 0 ? failed : null, stalled: stalled >= 0 ? stalled : null, unreachable: !!cs?.unreachable };
 }
 
+/** the line under the checks: when they ran and against which block, or why they stopped */
+function whenText(cs, p) {
+  if (!cs) return 'Reading the channel on X Layer…';
+  p = p || progressOf(cs);
+  return p.failed != null ? 'One check did not pass, so nothing on this page is shown as checked.'
+    : p.stalled != null || (cs.error && cs.unreachable) ? NO_REACH
+    : cs.error ? `The checks stopped: ${cs.error}`
+    : p.passed === 5 && cs.agree ? `All five at ${fmtClock(p.rows[4].at)}, against X Layer block ${fmtN(cs.agree.block)}.`
+    : `Checking channel ${cs.channel} through ${OPS}…`;
+}
+
 /** 正 and its five checks: each check writes one stroke, in stroke order, once it has returned */
 function zhengBlock(getCs, { size = 'm', title = 'Checked in this browser', gloss = true, tier = true } = {}) {
   const cv = h('canvas', { class: 'zheng-cv' });
@@ -270,12 +281,7 @@ function zhengBlock(getCs, { size = 'm', title = 'Checked in this browser', glos
       const zp = li.querySelector('.zp');
       if (zp.textContent !== want) zp.textContent = want;
     });
-    const t = !cs ? 'Reading the channel on X Layer…'
-      : p.failed != null ? 'One check did not pass, so nothing on this page is shown as checked.'
-      : p.stalled != null || (cs.error && cs.unreachable) ? NO_REACH
-      : cs.error ? `The checks stopped: ${cs.error}`
-      : p.passed === 5 && cs.agree ? `All five at ${fmtClock(p.rows[4].at)}, against X Layer block ${fmtN(cs.agree.block)}.`
-      : `Checking channel ${cs.channel} through ${OPS}…`;
+    const t = whenText(cs, p);
     if (when.textContent !== t) when.textContent = t;
   };
   return { el, update, destroy: () => z.destroy() };
@@ -394,32 +400,78 @@ function fan(...ss) {
   return { get o() { return all()[0].o; }, setChecked: each('setChecked'), setBlocks: each('setBlocks'), reset: each('reset'), setActive: each('setActive'), setPending: each('setPending'), setCut: each('setCut'), addWrong: each('addWrong'), addMark: each('addMark') };
 }
 
+/** the hero fills itself only where that costs the visitor nothing they would notice: a wide screen on a fast line */
+function autoFillAllowed() {
+  try {
+    if (!matchMedia('(min-width: 900px)').matches) return false;
+    const c = navigator.connection;
+    return !c || (c.effectiveType === '4g' && !c.saveData);
+  } catch { return false; }
+}
+
 /**
- * The hero: the latest release's file as a traced outline, 正 for the five checks, and one primary action that opens
- * that release and starts its check there. Its words and layout are drawn at once (index.html holds the same), and only
- * the live parts change: the file, the checks, and where the button goes. Until X Layer has named the release the
- * button waits, visibly, and a click is held until it can go to the release; it never goes anywhere else.
+ * The five checks as one compact strip under the hero: each check a short ink mark that fills once it has returned,
+ * dashed when X Layer could not be asked, amber when it did not pass. The proof each check produced is its tooltip here,
+ * and in full on the release page and on How it works.
  */
-function liveHero(getCs, { label, head, hold = false }) {
-  const z = zhengBlock(getCs, { size: 'hero', title: label });
+function checkStrip(getCs, { label }) {
+  const items = CHECK_IDS.map((id, i) => h('li', { class: 'zk wait' }, h('span', { class: 'cs-m', 'aria-hidden': 'true' }), h('span', { class: 'zn', 'aria-hidden': 'true' }, String(i + 1)), h('span', { class: 'zt' }, CHECK_NAMES[id]), h('span', { class: 'zs sr' }, ' (waiting)')));
+  const when = h('span', { class: 'zwhen' }, whenText(null, null));
+  const el = h('section', { class: 'cstrip', 'aria-live': 'polite' },
+    h('p', { class: 'cs-head' }, h('strong', { class: 'cs-title' }, label), ' ', when),
+    h('ol', { class: 'cs-list' }, items), gatewayNote());
+  return {
+    el,
+    passed: () => progressOf(getCs()).passed === 5,
+    update() {
+      const cs = getCs(), p = progressOf(cs);
+      p.rows.forEach((r, i) => {
+        const li = items[i], cls = `zk ${r.state}${i === p.passed && r.state !== 'bad' && r.state !== 'unreach' ? ' next' : ''}`;
+        if (li.className !== cls) li.className = cls;
+        const zs = li.querySelector('.zs'), s = r.state === 'ok' ? ' (passed)' : r.state === 'bad' ? ' (did not pass)' : r.state === 'unreach' ? ' (could not check right now)' : ' (waiting)';
+        if (zs.textContent !== s) zs.textContent = s;
+        const tip = r.state === 'ok' ? proofOf(cs, r.id) : r.state === 'bad' ? `did not pass: ${r.detail}` : r.state === 'unreach' ? `X Layer did not answer: ${r.detail}` : '';
+        if ((li.getAttribute('title') || '') !== tip) { if (tip) li.setAttribute('title', tip); else li.removeAttribute('title'); }
+      });
+      const t = whenText(cs, p);
+      if (when.textContent !== t) when.textContent = t;
+    },
+  };
+}
+
+/**
+ * The hero, composed like the link card: the headline first, then the latest release's file as one stroke across the
+ * page with its blocks under it, one line saying what that stroke is and what is happening to it, the lede, the two
+ * actions, and the five checks as a strip. Its words and layout are drawn at once (index.html holds the same), and
+ * only the live parts change. Until X Layer has named the release the primary waits, visibly, and a click is held
+ * until it can go to the release; it never goes anywhere else.
+ * auto: on a wide screen and a fast line the stroke fills itself with checked bytes once the five checks have passed
+ * (nothing is saved); elsewhere it waits for "Fill it now", which says what it costs.
+ */
+function liveHero(getCs, { label, head, body, hold = false, auto = false }) {
+  const strip = checkStrip(getCs, { label });
   const cap = h('p', { class: 'hl-cap' });
   const wrap = h('div', { class: 'hl-file' });
   const status = h('div', { class: 'dl-status hl-status', 'aria-live': 'polite' });
+  const fillBtn = h('button', { type: 'button', class: 'hl-fill', hidden: true }, tipSvg(), h('span', { class: 'hl-fill-k' }, 'Fill it now'), h('span', { class: 'hl-fill-v' }));
+  const cancel = h('button', { type: 'button', class: 'hl-cancel', hidden: true }, 'Cancel');
   const HOLD = 'Opening the release as soon as X Layer names it…';
   const wait = h('p', { class: 'hl-wait', id: 'hl-wait', 'aria-live': 'polite' }, hold ? HOLD : 'Reading the release on X Layer…');
   // a real link from the first paint: before this script has a destination it points at #/watch, which this home
   // honours as soon as the release is known (so even a click made before the script ran is kept, never lost)
   const primary = h('a', { class: 'btn primary waiting', href: '#/watch', 'aria-describedby': 'hl-wait' }, tipSvg(), h('span', {}, 'Watch a release check itself'));
   const retry = h('button', { type: 'button', class: 'btn ghost sm', hidden: true, onclick: () => location.reload() }, 'Check again');
-  const cancel = h('button', { type: 'button', class: 'btn ghost cancel', hidden: true }, 'Cancel');
   const el = h('section', { class: 'hero-live' },
-    cap, wrap,
     h('div', { class: 'hl-head' }, head),
-    h('div', { class: 'hl-act' }, h('div', { class: 'cta' }, primary, link('/check', { class: 'btn ghost' }, 'Check a file'), cancel), wait, retry, status),
-    z.el);
+    wrap,
+    h('div', { class: 'hl-line' }, cap, h('div', { class: 'hl-state' }, fillBtn, status, cancel)),
+    h('div', { class: 'hl-body' }, body),
+    h('div', { class: 'hl-act' }, h('div', { class: 'cta' }, primary, link('/check', { class: 'btn ghost' }, 'Check a file')), wait, retry),
+    strip.el);
   const self = { el, file: null, stroke: null, extra: null, ui: null, onFile: null };
   const put = (node, t) => { if (node.textContent !== t) node.textContent = t; };
-  let target = null, held = hold;
+  // decided once, when the file is drawn: the line's promise (it fills by itself, or Fill it now) never changes after
+  let target = null, held = hold, autoTried = false, autoMode = false;
   primary.addEventListener('click', (e) => {
     if (target) return;                         // the release's own address by now: the browser follows it
     e.preventDefault();                         // hold the click here instead of changing the route
@@ -430,22 +482,33 @@ function liveHero(getCs, { label, head, hold = false }) {
   // a held click arrived through the address (#/watch): it becomes the plain home again, so Back does not re-open it
   if (hold) { try { history.replaceState(null, '', `${location.pathname}${location.search}#/`); } catch { /* sandboxed frame */ } }
   const build = (hf, cs) => {
-    const { f, x, entry } = hf, n = blocksOf(f.size), vertical = PHONE.matches;
+    const { f, x, entry } = hf, n = blocksOf(f.size), narrow = PHONE.matches;
     const cv = h('canvas', { class: 'hl-cv' });
     clear(wrap).append(cv);
-    self.stroke = new Stroke(cv, strokeOf(f.sha256), { vertical, blocks: n, joints: exactJoints(f.size), ticks: vertical ? 'ticks' : 'numbers', seams: true, fill: vertical ? 0.86 : 0.8, wet: vertical ? 30 : 44, pad: [0, 0], wrongBand: 0 });
-    clear(cap).append(h('strong', {}, f.name), h('span', { class: 'hl-meta' }, `${fmtBytes(f.size)} in ${plural(n, 'block')}, from `, h('a', { href: releaseHref(cs, entry.version, 'download') }, x.release.title), `, recorded in block ${fmtN(entry.block)}.`));
+    // the waiting stroke is a deliberate drawing, not a placeholder: a darker, firmer trace of the record's outline
+    self.stroke = new Stroke(cv, strokeOf(f.sha256), { blocks: n, joints: exactJoints(f.size), ticks: narrow ? 'ticks' : 'numbers', seams: true, fill: narrow ? 0.9 : 0.86, wet: narrow ? 26 : 48, pad: [0, 0], wrongBand: 0, trace: 'ink2', line: 1.9, tone: 30 });
+    clear(cap).append(h('strong', {}, f.name), ' ', h('span', { class: 'hl-meta' }, `${fmtBytes(f.size)} in ${plural(n, 'block')}, from `, h('a', { href: releaseHref(cs, entry.version, 'download') }, x.release.title), `, recorded in block ${fmtN(entry.block)}.`));
+    put(fillBtn.querySelector('.hl-fill-v'), ` · ${fmtBytes(f.size)}, nothing is saved`);
+    fillBtn.setAttribute('aria-label', `Fill it now: download and check ${f.name}, ${fmtBytes(f.size)}, in this browser. Nothing is saved.`);
     const strokes = () => fan(self.stroke, self.extra);
-    // checked in place (the landing's practice strip asks for this): the same download, gated on the release's record
-    self.ui = downloadUI(f, { get o() { return self.stroke.o; }, ...Object.fromEntries(['setChecked', 'setBlocks', 'reset', 'setActive', 'setPending', 'setCut', 'addWrong', 'addMark'].map((k) => [k, (...a) => strokes()[k](...a)])) }, status, [], cancel, {
+    // checked in place: the same download as the release page's, gated on the release's record, never saved unasked
+    self.ui = downloadUI(f, { get o() { return self.stroke.o; }, ...Object.fromEntries(['setChecked', 'setBlocks', 'reset', 'setActive', 'setPending', 'setCut', 'addWrong', 'addMark'].map((k) => [k, (...a) => strokes()[k](...a)])) }, status, [fillBtn], cancel, {
       autoSave: false,
+      note: 'nothing is saved',
       gate: () => recordGate(cs, entry.version),
       after: () => [h('a', { class: 'btn ghost sm', href: releaseHref(cs, entry.version, 'download') }, 'Open the release')],
+      onEnd: (ok) => { fillBtn.hidden = ok; },
     });
+    fillBtn.onclick = () => self.ui.run('real');
+    autoMode = auto && autoFillAllowed();
+    fillBtn.hidden = autoMode;
+    // on a wide screen and a fast line the stroke fills by itself: the line says when, and that nothing is saved
+    if (!fillBtn.hidden) return self.onFile?.(hf);
+    clear(status).append(h('p', { class: 'st hint' }, 'It fills in this browser, block by block, once the five checks below have passed. Nothing is saved.'));
     self.onFile?.(hf);
   };
   self.update = () => {
-    z.update();
+    strip.update();
     const cs = getCs(), l = latestEntry(cs);
     if (!target && l && checkOf(cs, 'index')?.state === 'ok') {
       // X Layer has named the release (its index checked out): the button now opens it, and starts its check there
@@ -466,8 +529,10 @@ function liveHero(getCs, { label, head, hold = false }) {
       const hf = heroFile(cs);
       if (hf) { self.file = hf; build(hf, cs); }
     }
+    // the hero ends in ink: once the five checks have passed, a wide screen on a fast line fills it with checked bytes
+    if (autoMode && !autoTried && self.ui && strip.passed()) { autoTried = true; self.ui.run('real'); }
   };
-  self.destroy = () => { z.destroy(); self.ui?.stop(); self.stroke?.destroy(); self.extra?.destroy?.(); };
+  self.destroy = () => { self.ui?.stop(); self.stroke?.destroy(); self.extra?.destroy?.(); };
   self.run = () => { self.ui?.run('real'); };
   return self;
 }
@@ -489,7 +554,7 @@ const ALSO = [
 function landingView(r = {}) {
   // before the product channel has named the channel it features, 正 shows the product channel's own checks, so a
   // failure there (X Layer out of reach) is visible in the hero instead of a blank
-  const hero = liveHero(() => S.feat || (S.own.error ? S.own : null), { label: 'The mirror, checked in this browser', hold: !!r.watch, head: [h('h1', {}, LANDING_H1), h('p', { class: 'lede' }, LANDING_LEDE)] });
+  const hero = liveHero(() => S.feat || (S.own.error ? S.own : null), { label: 'The mirror, checked in this browser', hold: !!r.watch, auto: true, head: [h('h1', {}, LANDING_H1)], body: [h('p', { class: 'lede' }, LANDING_LEDE)] });
   const split = splitMovement();
   const strip = stripMovement(hero);
   const pub = publishMovement();
@@ -579,7 +644,7 @@ function channelHome(r = {}) {
   const title = h('h1', { class: 'ch-title', 'aria-busy': 'true' });
   const about = h('p', { class: 'lede ch-about' });
   const mirror = h('div', { class: 'mirror-slot' });
-  const hero = liveHero(() => S.own, { label: 'This channel, checked in this browser', hold: !!r.watch, head: [h('p', { class: 'eyebrow' }, `Channel ${S.own.channel || ''}`), title, mirror, about] });
+  const hero = liveHero(() => S.own, { label: 'This channel, checked in this browser', hold: !!r.watch, head: [h('p', { class: 'eyebrow' }, `Channel ${S.own.channel || ''}`), title], body: [mirror, about] });
   const hist = h('ol', { class: 'history' });
   const histBand = h('section', { class: 'mv history-band', hidden: true }, h('h2', {}, 'Every release, in order'), h('p', { class: 'mv-lede' }, 'Each record is an outline drawn from its SHA-256. It fills once this browser has checked it against X Layer, and each release names the one before it.'), hist);
   const rows = new Map();
@@ -658,8 +723,9 @@ function releaseView(version, focus) {
   const sub = h('p', { class: 'rel-sub' }, 'Reading this release’s record on X Layer…');
   const rec = h('div', { class: 'record', 'aria-live': 'polite' }, h('p', { class: 'rk' }, 'The X Layer record'), h('p', { class: 'rv wait' }, 'Reading the transaction that wrote this release…'));
   const pubSlot = h('div', { class: 'pub-slot' });
+  const leadSlot = h('div', { class: 'rel-lead' });
   const head = h('section', { class: 'rel-head' },
-    h('div', { class: 'rel-title' }, h('p', { class: 'crumb' }, crumb), h('h1', {}, version), mirrorSlot, sub),
+    h('div', { class: 'rel-title' }, h('p', { class: 'crumb' }, crumb), h('h1', {}, version), mirrorSlot, sub, leadSlot),
     h('aside', { class: 'rel-side' }, rec, pubSlot, gatewayNote()));
   const body = h('div', { class: 'rel-body' });
   const el = h('div', { class: 'release' }, h('div', { class: 'release-in' }, head, body));
@@ -687,6 +753,7 @@ function releaseView(version, focus) {
         const pb = publisherBlock(release);
         if (pb) pubSlot.append(pb);
         built = buildRelease(cs, x, strokes);
+        if (built.top) leadSlot.append(built.top);
         body.append(built.el);
         if (focus) requestAnimationFrame(() => {
           const b = built.lead?.button;
@@ -772,17 +839,17 @@ function buildRelease(cs, x, strokes) {
   const { pick, label } = suggest(release.files, S.device);
   const z = zhengBlock(() => cs, { size: 's', title: 'This channel, checked in this browser', gloss: false, tier: false });
   const parts = [], uis = [];
-  let recStroke = null, lead = null;
+  let recStroke = null, lead = null, top = null;
   if (pick) {
     lead = fileBlock(pick, { big: true, strokes, cs, version: release.version, uis });
-    parts.push(h('section', { class: 'yours' }, h('h2', {}, `For this device: ${label}`), lead.el));
+    top = h('section', { class: 'yours' }, h('h2', {}, `For this device: ${label}`), lead.el);
   } else {
     // no build fits this device: the release's own record leads, and it fills only when its X Layer record checks out
     const vertical = PHONE.matches;
     const cv = h('canvas', { class: 'big-cv rec-cv' });
     recStroke = new Stroke(cv, strokeOf(entry.sha256), { vertical, blocks: 1, ticks: 'none', fill: 0.74, wet: 34 });
     strokes.push(recStroke);
-    parts.push(h('section', { class: 'yours none' }, h('h2', {}, 'This release’s record'),
+    top = (h('section', { class: 'yours none' }, h('h2', {}, 'This release’s record'),
       h('div', { class: `file big${vertical ? ' hang' : ''}` }, h('div', { class: 'fstroke' }, cv),
         h('div', { class: 'fbody' }, h('div', { class: 'fmeta' },
           h('p', { class: 'fname' }, h('code', { title: entry.sha256 }, entry.path)),
@@ -806,7 +873,7 @@ function buildRelease(cs, x, strokes) {
   const el = h('div', { class: 'rel-files' }, parts);
   let recInked = false;
   return {
-    el, lead,
+    el, lead, top,
     update() {
       z.update();
       const r = recordOf(cs, release.version)?.result;
@@ -841,7 +908,7 @@ function publisherBlock(release) {
 function fileBlock(f, { big = false, twins = [], strokes, cs, version, uis = null }) {
   const n = blocksOf(f.size), vertical = big && PHONE.matches;
   const cv = h('canvas', { class: big ? 'big-cv' : 'row-cv' });
-  const stroke = new Stroke(cv, strokeOf(f.sha256), { vertical, blocks: n, joints: exactJoints(f.size), ticks: big && !vertical ? 'numbers' : 'ticks', seams: big, fill: big ? 0.8 : 0.78, wet: big ? 36 : 20, lazy: !big, wrongBand: big ? 36 : 0 });
+  const stroke = new Stroke(cv, strokeOf(f.sha256), { vertical, blocks: n, joints: exactJoints(f.size), ticks: big && !vertical ? 'numbers' : 'ticks', seams: big, fill: big ? 0.8 : 0.78, wet: big ? 36 : 20, lazy: !big, wrongBand: big ? 36 : 0, ...(big ? { trace: 'ink2', line: 1.8, tone: 30 } : {}) });
   strokes.push(stroke);
   const status = h('div', { class: 'dl-status', 'aria-live': 'polite' });
   const dlBtn = h('button', { type: 'button', class: big ? 'btn primary' : 'btn ghost sm', 'aria-label': big ? null : `Download and check ${f.name}` }, big ? tipSvg() : null, h('span', {}, 'Download and check'));
@@ -888,7 +955,7 @@ function failText(e) {
  *    { save: false } (a release opened to watch its check) keeps Download visible: pressing it saves the file as soon
  *    as every block is checked.
  */
-function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after = null, gate = null, keep = null } = {}) {
+function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after = null, gate = null, keep = null, note = null, onEnd = null } = {}) {
   let ctl = null, kept = null, runId = 0, saveAsked = false, watching = false, clock = 0;
   const say = (main, sub, kind = 'run', ...extra) => { clear(status).append(h('p', { class: `st ${kind}` }, h('strong', {}, main), sub ? h('span', { class: 'st-sub' }, sub) : null), ...extra.filter(Boolean)); };
   // the running line: its main text is announced when it changes; the ticking details beside it are not
@@ -911,6 +978,7 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
     stroke.setPending?.(null);
     stroke.reset();
     say('Cancelled. Nothing was saved.', 'The download stopped; no file was handed over.', 'run');
+    onEnd?.(false);
   };
   const n0 = blocksOf(f.size);
   const save = (r) => downloadBlob(new Blob([r.bytes], { type: f.contentType || 'application/octet-stream' }), f.name);
@@ -928,8 +996,8 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
         : phase === 'gate' ? 'Checking this release’s X Layer record first…'
         : 'Fetching the file’s manifest from TapeRelay…';
       const got = bytes ? `${fmtBytes(bytes)} received` : '';
-      if (done) live(`Block ${done} of ${total} checked`, [first ? fetching : '', got, secs].filter(Boolean).join(' · '));
-      else live(fetching, [got, secs, 'nothing is saved until every block matches'].filter(Boolean).join(' · '));
+      if (done) live(`Block ${done} of ${total} checked`, [first ? fetching : '', got, secs, note].filter(Boolean).join(' · '));
+      else live(fetching, [got, secs, note || 'nothing is saved until every block matches'].filter(Boolean).join(' · '));
     };
     stopClock();
     clock = setInterval(show, 1000);
@@ -963,7 +1031,7 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
       say(head, `Saved as ${f.name}: ${fmtBytes(f.size)} in ${secs} s, from ${servedText(r.servedBy)}. Its SHA-256 equals the X Layer record, which this browser checked.`, 'ok');
       save(r);
     } else {
-      say(head, `${fmtBytes(f.size)} from ${servedText(r.servedBy)} in ${secs} s; its SHA-256 equals the X Layer record, which this browser checked.`, 'ok', h('div', { class: 'after' }, saveBtn(r), ...(after ? after() : [])));
+      say(head, `${fmtBytes(f.size)} from ${servedText(r.servedBy)} in ${secs} s; its SHA-256 equals the X Layer record, which this browser checked.${note ? ' Nothing was saved.' : ''}`, 'ok', h('div', { class: 'after' }, saveBtn(r), ...(after ? after() : [])));
     }
   }
 
@@ -1055,6 +1123,7 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
         return;
       }
       const c = new AbortController(), id = ++runId;
+      kept = null;
       ctl = c; watching = mode === 'real' && !saveNow; saveAsked = false;
       busy(true);
       stroke.reset();
@@ -1069,7 +1138,7 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
         if (/^record-/.test(e?.code || '')) stroke.reset();
         if (x.block != null) stroke.setCut(x.block);
         say(x.main, x.sub, e?.code === 'aborted' ? 'run' : x.kind || 'refuse', mode === 'lying' ? demoNote() : null);
-      }).finally(() => { if (id === runId) end(); });
+      }).finally(() => { if (id === runId) { const ok = !!kept; end(); onEnd?.(ok); } });
     },
   };
 }

@@ -113,14 +113,14 @@ function blur(a, W, H, r) {
 }
 
 /** 双钩: the stroke's silhouette traced as a hairline (and a breath of tone inside), from its own alpha */
-function traceOutline(shape, W, H, dpr, line, tone) {
+function traceOutline(shape, W, H, dpr, line, tone, ink = 'trace') {
   const d = shape.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
   const n = W * H, a = new Float32Array(n);
   for (let i = 0; i < n; i++) a[i] = d[i * 4 + 3];
   const r = Math.max(1, Math.round(1.6 * dpr));
   const b = blur(a, W, H, r);
   const T = 118, D = Math.max(18, (255 * line * dpr) / (2 * (2 * r + 1)) * 1.15);
-  const out = new ImageData(W, H), o = out.data, [cr, cg, cb] = RGB.trace, [mr, mg, mb] = RGB.model;
+  const out = new ImageData(W, H), o = out.data, [cr, cg, cb] = RGB[ink] || RGB.trace, [mr, mg, mb] = RGB.model;
   for (let i = 0; i < n; i++) {
     const v = b[i], e = 1 - Math.abs(v - T) / D;
     if (e > 0) { o[i * 4] = cr; o[i * 4 + 1] = cg; o[i * 4 + 2] = cb; o[i * 4 + 3] = Math.round(255 * Math.min(1, e * 1.6)); }
@@ -149,7 +149,7 @@ function whenNear(el, fn) {
 export class Stroke {
   constructor(canvas, desc, o = {}) {
     this.cv = canvas; this.d = desc;
-    this.o = { vertical: !!desc.vertical, blocks: 1, ticks: 'none', seams: false, fill: 0.86, pad: [0, 0], wet: 40, lazy: false, size: 'auto', wrongBand: 0, tone: 24, line: 1.45, ...o };
+    this.o = { vertical: !!desc.vertical, blocks: 1, ticks: 'none', seams: false, fill: 0.86, pad: [0, 0], wet: 40, lazy: false, size: 'auto', wrongBand: 0, tone: 24, line: 1.45, trace: 'trace', ...o };
     // joint k sits at fraction J[k] of the stroke's length: exact block offsets for a file, chosen places for the checks
     this.J = o.joints && o.joints.length === this.o.blocks + 1 ? o.joints : Array.from({ length: this.o.blocks + 1 }, (_, k) => k / this.o.blocks);
     this.shown = 0; this.settled = 0; this.wet = 0; this.checked = 0; this.cutAt = null; this.pending = null;
@@ -229,7 +229,7 @@ export class Stroke {
     try { mask = await maskFor(name, this.d.flip, v && !nativeV); } catch { return; }
     if (gen !== this.gen) return;
     const along = v ? H : W, across = v ? W : H;
-    const tickSpace = (o.ticks === 'numbers' ? 30 : o.ticks === 'ticks' ? 13 : 0) * dpr + o.wrongBand * dpr;
+    const tickSpace = (o.ticks === 'numbers' ? 34 : o.ticks === 'ticks' ? 13 : 0) * dpr + o.wrongBand * dpr;
     const band = across - tickSpace;
     const p0 = Math.round(o.pad[0] * dpr), p1 = Math.round(along - o.pad[1] * dpr);
     const len = Math.round((p1 - p0) * Math.min(1, this.d.span || 1));
@@ -281,7 +281,7 @@ export class Stroke {
       }
       return c;
     };
-    const model = traceOutline(shape, W, H, dpr, o.line, o.tone);
+    const model = traceOutline(shape, W, H, dpr, o.line, o.tone, o.trace);
     const F = Math.max(10, o.wet) * dpr;
     this.L = { W, H, dpr, v, band, p0, len, T, c0, model, ink: tint('ink', 0.16), refuse: null, tint, F, feather: this.featherMask(W, H, v, F, band), tickSpace, foreign };
     cv.width = W; cv.height = H;
@@ -406,14 +406,14 @@ export class Stroke {
       else g.fillRect(base + 1 * dpr, Math.round(a - 3 * dpr), Math.round(3 * dpr), Math.round(6 * dpr));
     }
     if (numbers && !v) {
-      const seg = L.len / n, every = seg < 22 * dpr ? Math.ceil((22 * dpr) / seg) : 1;
-      g.font = `500 ${13 * dpr}px "Alegreya Sans", "Segoe UI", sans-serif`;
+      const seg = L.len / n, every = seg < 24 * dpr ? Math.ceil((24 * dpr) / seg) : 1;
+      g.font = `500 ${15 * dpr}px "Alegreya Sans", "Segoe UI", sans-serif`;
       g.textAlign = 'center'; g.textBaseline = 'alphabetic';
       for (let b = 1; b <= n; b++) {
         if (b !== 1 && b !== n && b % every) continue;
         const inked = b <= this.checked || this.shown >= this.J[b] - 1e-6;
         g.fillStyle = inked || this.cutAt === b - 1 ? css('ink') : css('ink2');
-        g.fillText(String(b), (this.at(b - 1) + this.at(b)) / 2, base + th + 14 * dpr);
+        g.fillText(String(b), (this.at(b - 1) + this.at(b)) / 2, base + th + 17 * dpr);
       }
     }
   }
@@ -421,7 +421,7 @@ export class Stroke {
   /** under each refused block: a fragment of the stroke the wrong bytes draw, struck through in amber */
   drawWrongs(g) {
     const L = this.L, { dpr, v } = L;
-    const top = L.band + ((this.o.ticks === 'numbers' ? 30 : this.o.ticks === 'ticks' ? 13 : 0) + 8) * dpr;
+    const top = L.band + ((this.o.ticks === 'numbers' ? 34 : this.o.ticks === 'ticks' ? 13 : 0) + 8) * dpr;
     const bh = (this.o.wrongBand - 16) * dpr;
     for (const [i, w] of this.wrongs) {
       if (!w.img) continue;
