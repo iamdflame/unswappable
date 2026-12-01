@@ -4,8 +4,18 @@
 
 > Official download pages get swapped. JDownloader's links were repointed in May 2026 ("only the targets of the download links published here pointed to the wrong files"). EmEditor's site served a trojanized installer only to public visitors while its administrators saw the real one (Microsoft, December 2025: "split-view evasion"). Code signing and audits protect the code; nothing protects the page that hands it out.
 
-- **Live release page:** https://1420-2-265.tapekit.org/ (OKX onchainos, independent mirror) · https://1419-2-265.tapekit.org/ (Unswappable)
+- **Live:** https://1419-2-265.tapekit.org/ (the product) · https://1420-2-265.tapekit.org/ (a real release channel: OKX's onchainos CLI, independent mirror, not affiliated with OKX)
+- **Proof on real releases:** 32 of 32 files of OKX's onchainos v4.6.12 and v4.6.13, downloaded back through TapeRelay, are byte-identical to the SHA-256 GitHub publishes for each asset. Misses and limits are listed beside the hits: [proof/README.md](proof/README.md)
 - **Check a channel yourself, no key and no wallet:** `node bin/unswappable.mjs verify 1420.2.265`
+
+```mermaid
+flowchart LR
+  P["Publisher<br/>unswappable publish"] -->|"every file must equal<br/>the publisher's own SHA-256"| R["TapeRelay<br/>1 MiB blocks, named by SHA-256"]
+  P -->|"release record"| D["DeWEB site in the channel's<br/>TapeOut circuit container<br/>(X Layer)"]
+  D -->|"TapeKit serves the page;<br/>OKX and dRPC must agree"| B["Visitor's browser"]
+  R -->|"each block re-hashed,<br/>the whole file checked<br/>against the record"| B
+  B -->|"only then"| S["file saved"]
+```
 
 ## What is checked, exactly
 
@@ -62,6 +72,14 @@ node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums https://exa
 Use a wallet that holds the channel's circuit and a little OKB, and nothing else. Anyone with that key can publish to the channel. Every publish is a public, dated record, so a misuse would be visible.
 
 `create-channel` uses TapeRelay's own one-click setup (`starter.mjs`). It tapes out a minimal identity circuit on TapeOut's official TAPELIQUID processor: a single REF instruction, which burns no transistors. It then opens the circuit's container, writes the channel's TapeRelay discovery file and an empty release index to its DeWEB site, publishes this viewer, and creates a TapeRelay developer key.
+
+## What is live today, and what is not
+
+- **Live on X Layer mainnet:** two channels (`1419.2.265`, `1420.2.265`), each serving this release page from its own DeWEB site, and two real releases in the mirror, recorded in blocks 77,330,181 and 77,331,061.
+- **Runs from this repo with no key:** `verify`, `check`, `tamper-demo`, `site` and `publish --dry-run`.
+- **Runs with a funded key:** `create-channel`, `publish`, `set-index` and `deploy-viewer`. These sent every transaction above.
+- **Not built yet:** the paid tier (monitoring, custom domains, multi-maintainer publishing, an update-check SDK). No outside publisher runs their own channel yet.
+- **New work:** everything here was written for X Layer TapeOut Accelerate. It builds on TapeOut's own package `@taperelay/client` and the TapeKit kernel it ships, without modifying either.
 
 ## What it does not promise
 
