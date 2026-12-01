@@ -18,7 +18,9 @@ import { Stroke, strokeOf, blocksOf, exactJoints } from './ink.mjs';
 import { Zheng, zhengMarkSvg } from './zheng.mjs';
 import { unreachable, reasonOf, boundFetch, lineConcurrency } from './net.mjs';
 import { readReceipt } from './receipt.mjs';
-import { makePages, proofTotals, CMD, ISSUES } from './pages.mjs';
+import { makePages, proofTotals, CMD, ISSUES, OWN, INSTALL } from './pages.mjs';
+import { ICON, APP_TILE } from './icons.mjs';
+import { TERM } from './term.mjs';
 
 const REPO_URL = 'https://github.com/iamdflame/unswappable';
 const PROOF_URL = 'https://github.com/iamdflame/unswappable/blob/main/proof/cases.jsonl';
@@ -190,6 +192,9 @@ function featuredState(ch) {
 }
 /** a channel's name: from its own checked index, else the name this page features it under */
 const channelName = (cs) => cs?.index?.name || (cs === S.feat ? S.featName : cs?.name) || '';
+/** the product a channel ships, as its release page titles it: the channel's name before any comma ("onchainos" from
+ *  "onchainos, independent mirror", "Unswappable" from "Unswappable") */
+const productOf = (cs) => (cs?.index?.name || '').split(',')[0].trim() || (cs ? `Channel ${cs.channel}` : '');
 
 /** bytes this tab has checked block by block against a record that checked out; the last two files are kept */
 function remember(f, r) {
@@ -261,8 +266,13 @@ const shaLine = (sha, cls = '') => h('p', { class: `sha ${cls}`.trim() }, h('spa
 /** an outside link with attributes (pages.mjs uses this form) */
 const extA = (url, attrs = {}, ...kids) => h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', ...attrs }, ...kids);
 /** a block of code with a Copy button */
-const codeBlock = (text, lang = '') => h('div', { class: `codeblock ${lang}`.trim() }, h('pre', {}, h('code', {}, text)), copyBtn(text, 'Copy the code'));
-const cmdLine = (cmd) => h('p', { class: 'cmdline' }, h('code', {}, cmd), copyBtn(cmd, 'Copy the command'));
+// a command stays on one line wherever it fits; where it can't (a phone), it breaks between words, or after a "/" in an
+// address, never inside a flag or a file name
+const cmdText = (cmd) => String(cmd).split(/(\/)/).flatMap((p) => (p === '/' ? ['/', h('wbr')] : [p]));
+const codeBlock = (text, lang = '') => h('div', { class: `codeblock ${lang}`.trim() }, h('pre', {}, h('code', {}, text.split('\n').map((l) => h('span', { class: `cl${/^\s*#/.test(l) ? ' cm' : ''}` }, l ? cmdText(l) : '​')))), copyBtn(text, 'Copy the code'));
+const cmdLine = (cmd) => h('p', { class: 'cmdline' }, h('code', {}, cmdText(cmd)), copyBtn(cmd, 'Copy the command'));
+/** a file name that breaks only after "-", "_" or ".", never in the middle of a word */
+const fileName = (name) => String(name).split(/([-_.])/).flatMap((p) => (/^[-_.]$/.test(p) ? [p, h('wbr')] : [p]));
 const nodeName = (server) => String(server).split('.')[0];
 const servedText = (m) => [...m].map(([s, n]) => `${nodeName(s)} (${plural(n, 'block')})`).join(' and ');
 function setTitle(t) { if (document.title !== t) document.title = t; }
@@ -340,29 +350,62 @@ function zhengBlock(getCs, { size = 'm', title = 'Checked in this browser', glos
 }
 
 // ---------- the frame: announcement, header, footer ----------
-/** the announcement bar: the latest release in the proof log, and where to see it */
+/** the announcement bar: Unswappable's own release, shipped through Unswappable, and where to get it */
 function announce() {
-  const T = proofTotals(), c = T.latest;
-  if (!c) return null;
-  const ch = '1420.2.265';
-  const to = S.here.channel === ch ? href(`/r/${c.tag}`) : href(`/c/${ch}/r/${c.tag}`);
-  return h('div', { class: 'announce' }, h('p', {}, h('span', { class: 'ann-k' }, 'New'), ` OKX’s onchainos ${c.tag}, mirrored. All ${c.files} files match the SHA-256 their publisher published. `, h('a', { href: to }, 'See it', h('span', { 'aria-hidden': 'true' }, ' →'))));
+  const to = S.here.channel === PRODUCT_CHANNEL ? href(`/r/${OWN.version}`) : channelHref(PRODUCT_CHANNEL, `/r/${OWN.version}`);
+  return h('div', { class: 'announce' }, h('p', {}, h('span', { class: 'ann-k' }, 'New'), ` Unswappable ${OWN.version} ships through Unswappable · `, h('a', { href: to }, 'install it in one command', h('span', { 'aria-hidden': 'true' }, ' →'))));
 }
-const NAV = [['/', 'Product'], ['/how', 'How it works'], ['/proof', 'Proof'], ['/pricing', 'Pricing'], ['/docs', 'Docs']];
+const TALK = 'https://github.com/iamdflame/unswappable/issues/new';
+/** the header's menus: [title, [[path or URL, name, one line], …]]; a URL opens outside this page */
+const menus = () => {
+  const releases = S.here.channel === '1420.2.265' ? '/' : '/c/1420.2.265';
+  return [
+    ['Product', [['/how', 'How it works', 'Five checks, every block, in your browser'], [releases, 'Release pages', 'A live release page, checked as you watch'], ['/check', 'Check a file', 'Is the file you have the one they released?'], ['/docs/action', 'GitHub Action', 'Publish from your release workflow'], ['/docs/quick-start', 'CLI', 'Publish and verify from your terminal']]],
+    ['Developers', [['/docs', 'Docs', 'Install, publish and verify'], ['/docs/quick-start', 'Verify from your terminal', 'Every check, with no key and no wallet'], [REPO_URL, 'Source', 'MIT licensed, on GitHub']]],
+    ['Resources', [['/proof', 'Proof', 'Real releases, every result logged'], ['/security', 'Security and limits', 'What is checked, and what is not promised'], ['/pricing', 'Pricing', 'Free to check, free to publish for open source']]],
+  ];
+};
+const menuLink = ([p, t, d], cls = '') => {
+  const kids = [h('span', { class: 'mi-t' }, t, /^https?:/.test(p) ? extSvg() : null), d ? h('span', { class: 'mi-d' }, d) : null];
+  return /^https?:/.test(p) ? h('a', { href: p, target: '_blank', rel: 'noopener', class: cls }, ...kids) : link(p, { class: cls }, ...kids);
+};
+let closeMenus = () => {};
 function header(r) {
-  const here = (p) => (p === '/' ? r.view === 'home' && !r.chan : r.key === p || (r.key || '').startsWith(`${p}/`));
-  const nav = (cls) => h('nav', { class: cls, 'aria-label': 'Main' },
-    NAV.map(([p, t]) => link(p, { 'aria-current': here(p) ? 'page' : null }, t)),
-    h('a', { href: REPO_URL, target: '_blank', rel: 'noopener', class: 'nav-src' }, 'GitHub', extSvg()));
-  const cta = (cls) => link('/docs', { class: `btn primary sm ${cls}` }, 'Publish a release');
+  const isIn = (items) => items.some(([p]) => !/^https?:/.test(p) && p !== '/' && (r.key === p || (r.key || '').startsWith(`${p}/`)));
+  // desktop: three menus that open on click (and on hover with a mouse), close on Escape, on a click elsewhere, on a route
+  const pops = [];
+  const navItems = menus().map(([title, items], i) => {
+    const id = `nav-pop-${i}`;
+    const btn = h('button', { type: 'button', class: `nav-k${isIn(items) ? ' here' : ''}`, 'aria-expanded': 'false', 'aria-controls': id }, title, svg(ICON.chevron));
+    const pop = h('div', { class: 'nav-pop', id, hidden: true }, h('ul', {}, items.map((it) => h('li', {}, menuLink(it, 'mi')))));
+    const item = h('div', { class: 'nav-item' }, btn, pop);
+    const set = (open) => { pop.hidden = !open; btn.setAttribute('aria-expanded', String(open)); item.classList.toggle('open', open); };
+    pops.push(set);
+    btn.addEventListener('click', () => { const open = pop.hidden; pops.forEach((s) => s(false)); set(open); });
+    let t = 0;
+    item.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'mouse') return; clearTimeout(t); pops.forEach((s) => s(false)); set(true); });
+    item.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'mouse') return; t = setTimeout(() => set(false), 160); });
+    item.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.hidden) { set(false); btn.focus(); } });
+    item.addEventListener('focusout', (e) => { if (!item.contains(e.relatedTarget)) set(false); });
+    pop.addEventListener('click', (e) => { if (e.target.closest('a')) set(false); });
+    return item;
+  });
+  closeMenus = () => pops.forEach((s) => s(false));
+  const talk = (cls) => h('a', { href: TALK, target: '_blank', rel: 'noopener', class: cls }, 'Talk to us', extSvg());
+  const start = (cls) => link('/docs', { class: `btn primary sm ${cls}` }, 'Get started');
+  // phones: one menu with the same three groups
+  const groups = menus().map(([title, items]) => h('div', { class: 'mg' }, h('p', { class: 'mg-k' }, title), h('ul', {}, items.map((it) => h('li', {}, menuLink([it[0], it[1]], 'mg-a'))))));
   return h('div', { class: 'frame-top' }, announce(),
     h('header', { class: 'top' },
       h('a', { class: 'skip', href: '#main', onclick: (e) => { e.preventDefault(); document.getElementById('main')?.focus(); } }, 'Skip to content'),
       h('div', { class: 'top-in' },
         link('/', { class: 'brand', 'aria-label': 'Unswappable, home' }, markSvg(), h('span', { class: 'word' }, 'Unswappable')),
-        nav('nav'), cta('top-cta'),
-        h('details', { class: 'menu' }, h('summary', { 'aria-label': 'Menu' }, svg('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h16M4 15.5h11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>')), h('div', { class: 'menu-in' }, nav('menu-nav'), cta('menu-cta'))))));
+        h('nav', { class: 'nav', 'aria-label': 'Main' }, navItems),
+        h('div', { class: 'top-act' }, talk('nav-talk'), start('top-cta')),
+        h('details', { class: 'menu' }, h('summary', { 'aria-label': 'Menu' }, svg('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h16M4 15.5h11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>')),
+          h('div', { class: 'menu-in' }, h('nav', { class: 'menu-nav', 'aria-label': 'Main' }, groups), h('div', { class: 'menu-act' }, talk('mg-talk'), start('menu-cta')))))));
 }
+document.addEventListener('click', (e) => { if (!e.target.closest?.('.nav-item')) closeMenus(); });
 
 const GATEWAY_TEXT = 'You opened TapeKit’s gateway tier (used by in-app and some private browsers): the page’s own files were checked by the gateway, not by your browser. The checks on this page still ran here; to rule out the gateway, open this address in a normal browser window, or run the command at the foot of this page.';
 function tierNote() {
@@ -377,7 +420,6 @@ const gatewayNote = () => (S.here.tier === 'gateway' ? h('p', { class: 'tier war
 
 function footer(r = {}) {
   const ch = r.chan || S.here.channel || '<channel>';
-  const cmd = `git clone ${REPO_URL} && cd unswappable && npm install && node bin/unswappable.mjs verify ${ch}`;
   const releases = S.here.channel === '1420.2.265' ? '/' : '/c/1420.2.265';
   const col = (title, ...items) => h('div', { class: 'foot-col' }, h('h2', {}, title), h('ul', {}, items.filter(Boolean).map((x) => h('li', {}, x))));
   const out = (url, t) => h('a', { href: url, target: '_blank', rel: 'noopener' }, t, extSvg());
@@ -385,10 +427,10 @@ function footer(r = {}) {
     h('div', { class: 'foot-brand' },
       h('p', { class: 'foot-mark' }, markSvg(), h('span', {}, 'Unswappable')),
       h('p', {}, 'Download pages for software releases that nobody can swap. Every file is checked in the visitor’s browser before it is saved.'),
-      h('div', { class: 'foot-cli' }, h('p', { class: 'foot-k' }, 'Check it without this page, from your own terminal, with no key and no wallet:'), cmdLine(cmd), tierNote())),
+      h('div', { class: 'foot-cli' }, h('p', { class: 'foot-k' }, 'Check it without this page, from your own terminal, with no key and no wallet:'), cmdLine(INSTALL), cmdLine(`unswappable verify ${ch}`), tierNote())),
     col('Product', link(releases, {}, 'Release pages'), link('/check', {}, 'Check a file'), link('/proof', {}, 'Proof log'), link('/pricing', {}, 'Pricing')),
     col('Developers', link('/docs', {}, 'Docs'), link('/docs/quick-start', {}, 'CLI'), link('/docs/action', {}, 'GitHub Action'), link('/docs/quick-start', {}, 'Verify from your terminal'), out(REPO_URL, 'Source')),
-    col('Project', link('/how', {}, 'How it works'), link('/security', {}, 'Security and limits'), link('/how/built-on', {}, 'Built on TapeOut'), out(ISSUES, 'Contact (GitHub issues)')),
+    col('Project', link('/how', {}, 'How it works'), link('/security', {}, 'Security and limits'), link('/how/built-on', {}, 'Built on TapeOut'), out(TALK, 'Talk to us'), out(ISSUES, 'Contact (GitHub issues)')),
     col('Legal', link('/privacy', {}, 'Privacy'), link('/terms', {}, 'Terms'), h('span', { class: 'foot-note' }, 'The onchainos channel is an independent mirror, not affiliated with OKX.'))),
     h('div', { class: 'foot-base' }, h('p', {}, '© 2026 Unswappable. ', out(`${REPO_URL}/blob/main/LICENSE`, 'MIT license'), '. Pages and records live on X Layer, served by TapeKit; files on TapeRelay.')));
 }
@@ -557,8 +599,11 @@ function checkStrip(getCs, { label }) {
  * auto: on a wide screen and a fast line the stroke fills itself once the five checks have passed (nothing is saved);
  * elsewhere it waits for "Fill it now", which says what it costs.
  */
-function liveHero(getCs, { label, head, body, hold = false, auto = false, publish = false }) {
+function liveHero(getCs, { label, head, body, hold = false, auto = false, publish = false, shot = null }) {
   const strip = checkStrip(getCs, { label });
+  // the landing shows the finished page (a real screenshot) instead of the live component; the live check is one click
+  // away, and the five live checks stay in the proof strip under the hero
+  const also = shot ? h('a', { class: 'win-cap watch-also', href: '#/watch' }, 'This is the live page. Watch it check itself', h('span', { 'aria-hidden': 'true' }, ' →')) : null;
   const cap = h('p', { class: 'fr-file' });
   const wrap = h('div', { class: 'hl-file' });
   const status = h('div', { class: 'dl-status hl-status', 'aria-live': 'polite' });
@@ -571,7 +616,7 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
   // honours as soon as the release is known (so even a click made before the script ran is kept, never lost)
   const watch = h('a', { class: `btn ${publish ? 'ghost' : 'primary'} watch waiting`, href: '#/watch', 'aria-describedby': 'hl-wait' }, publish ? null : tipSvg(), h('span', {}, 'Watch a release check itself'));
   const retry = h('button', { type: 'button', class: 'btn ghost sm', hidden: true, onclick: () => location.reload() }, 'Check again');
-  const addr = h('span', { class: 'fr-url' }, 'tapekit.org');
+  const addr = h('span', { class: 'fr-url' }, 'Unswappable');
   const frLabel = h('p', { class: 'fr-eyebrow' }, 'Reading the release on X Layer…');
   const facts = h('div', { class: 'fr-facts' });
   const verify = h('details', { class: 'fr-verify' }, h('summary', {}, 'Verify details'), h('div', { class: 'fr-verify-in' }, strip.el, facts));
@@ -581,8 +626,13 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
       h('div', { class: 'hl-body' }, body),
       h('div', { class: 'hl-act' }, h('div', { class: 'cta' }, publish ? link('/docs', { class: 'btn primary' }, tipSvg(), h('span', {}, 'Publish your releases')) : null, watch, publish ? null : link('/check', { class: 'btn ghost' }, 'Check a file')), wait, retry,
         publish ? null : gatewayNote())),   // a channel's home has no proof strip: on the gateway tier the note stands here, in the first screen
-    h('div', { class: 'hl-frame', 'aria-label': 'The release page, live in this browser' },
-      h('div', { class: 'fr-bar', 'aria-hidden': 'true' }, h('span', { class: 'fr-dots' }, h('i'), h('i'), h('i')), h('span', { class: 'fr-addr' }, svg('<svg class="lock" viewBox="0 0 12 14" aria-hidden="true"><path d="M3 6V4.5a3 3 0 0 1 6 0V6M2 6h8v7H2z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>'), addr)),
+    shot ? h('div', { class: 'hl-win' },
+      h('figure', { class: 'win' },
+        h('div', { class: 'win-bar', 'aria-hidden': 'true' }, h('span', { class: 'fr-dots' }, h('i'), h('i'), h('i')), h('span', { class: 'win-title' }, shot.title)),
+        h('img', { class: 'win-shot', src: shot.src, srcset: shot.srcset, sizes: '(min-width: 1024px) 56vw, 100vw', width: shot.w, height: shot.h, alt: shot.alt, decoding: 'async', fetchpriority: 'high' })),
+      also)
+    : h('div', { class: 'hl-frame', 'aria-label': 'The release page, live in this browser' },
+      h('div', { class: 'fr-bar', 'aria-hidden': 'true' }, h('span', { class: 'fr-dots' }, h('i'), h('i'), h('i')), h('span', { class: 'win-title' }, addr)),
       h('div', { class: 'fr-body' }, frLabel, cap, wrap,
         h('div', { class: 'hl-line' }, h('div', { class: 'hl-state' }, fillBtn, status, cancel)),
         h('div', { class: 'fr-act' }, dl, h('span', { class: 'fr-note' }, 'Checked block by block before it is saved')),
@@ -591,7 +641,7 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
   const put = (node, t) => { if (node.textContent !== t) node.textContent = t; };
   // decided once, when the file is drawn: the line's promise (it fills by itself, or Fill it now) never changes after
   let target = null, held = hold, autoTried = false, autoMode = false;
-  watch.addEventListener('click', (e) => {
+  for (const a of [watch, also].filter(Boolean)) a.addEventListener('click', (e) => {
     if (target) return;                         // the release's own address by now: the browser follows it
     e.preventDefault();                         // hold the click here instead of changing the route
     if (getCs()?.error || S.own.error) return;  // nothing to open; the line under the button says why
@@ -617,7 +667,7 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
     self.stroke = new Stroke(cv, strokeOf(f.sha256), { blocks: n, joints: exactJoints(f.size), ticks: 'ticks', seams: true, fill: 0.86, wet: PHONE.matches ? 26 : 40, pad: [0, 0], wrongBand: 0, trace: 'ink2', line: 1.9, tone: 30 });
     const { label: plat } = suggest([f], S.device);
     put(frLabel, `${x.release.title}${plat ? ` · ${plat}` : ''}`);
-    put(addr, `${cs === S.own ? location.host || 'tapekit.org' : `${cs.channel.split('.').join('-')}.tapekit.org`}/#/r/${entry.version}`);
+    put(addr, `${productOf(cs)} ${entry.version} · Unswappable`);
     clear(cap).append(h('strong', {}, f.name), h('span', { class: 'fr-size' }, fmtBytes(f.size)));
     put(fillBtn.querySelector('.hl-fill-v'), ` · ${fmtBytes(f.size)}, nothing is saved`);
     fillBtn.setAttribute('aria-label', `Fill it now: download and check ${f.name}, ${fmtBytes(f.size)}, in this browser. Nothing is saved.`);
@@ -650,6 +700,7 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
     if (!target && l && checkOf(cs, 'index')?.state === 'ok' && cs.releases.has(l.version)) {
       target = releaseHref(cs, l.version, 'watch');
       watch.href = target;
+      if (also) also.href = target;
       watch.removeAttribute('aria-describedby');
       watch.classList.remove('waiting');
       put(wait, '');
@@ -664,7 +715,7 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
     }
     // the record the button's release page shows is checked here already, so that page opens with it
     if (cs && l && cs.releases.has(l.version)) { const p = recordOf(cs, l.version); if (p?.result && self.file && !self.recShown) { self.recShown = true; showFacts(self.file, cs); } }
-    if (!self.file && cs && l && cs.releases.has(l.version) && S.device !== undefined) {
+    if (!shot && !self.file && cs && l && cs.releases.has(l.version) && S.device !== undefined) {
       const hf = heroFile(cs);
       if (hf) { self.file = hf; build(hf, cs); }
     }
@@ -685,16 +736,36 @@ const EMED = {
   src: { emurasoft: 'https://www.emeditor.com/general/important-security-incident-notice-regarding-the-emeditor-installer-download-link/', ms: 'https://techcommunity.microsoft.com/t5/microsoft-security-experts-blog/when-trust-becomes-the-attack-vector-analysis-of-the-emeditor/ba-p/4499552', rl: 'https://www.reversinglabs.com/blog/emeditor-supply-chain-compromise' },
 };
 
+// the hero's window: a real screenshot of a release page in its finished state, captured from a real run of the page
+// (scratchpad r7-hero-shot.mjs: this build at the live address, X Layer and TapeRelay live, all 17 blocks checked)
+const HERO_SHOT = {
+  src: '/hero-release.webp', srcset: '/hero-release.webp 1160w, /hero-release-2x.webp 2320w', w: 1160, h: 760,
+  title: 'onchainos v4.6.13 · Unswappable',
+  alt: 'The release page for onchainos v4.6.13 after a run: “All 17 blocks checked. This is the file the publisher released.”, its ink stroke filled block by block.',
+};
+
+/** a terminal window holding real output (term.mjs): each line cut at the window's edge, as a terminal without wrap */
+function terminal(runs, caption) {
+  const line = (t) => {
+    const m = /^(PASS|FAIL)(\s+)(.*)$/.exec(t);
+    return h('span', { class: `tl${m ? ` ${m[1].toLowerCase()}` : ''}` }, m ? [h('b', {}, m[1]), m[2], m[3]] : (t || '​'));
+  };
+  return h('figure', { class: 'term' },
+    h('div', { class: 'term-bar', 'aria-hidden': 'true' }, h('span', { class: 'fr-dots' }, h('i'), h('i'), h('i')), h('span', { class: 'win-title' }, 'Terminal')),
+    h('pre', { class: 'term-body' }, h('code', {}, runs.map((r, i) => [i ? h('span', { class: 'tl' }, '​') : null, h('span', { class: 'tl tp' }, h('span', { class: 'ps' }, '$ '), r.cmd), r.out.map(line), r.more ? h('span', { class: 'tl tm' }, '…') : null]))),
+    caption ? h('figcaption', { class: 'term-cap' }, caption) : null);
+}
+
 function landingView(r = {}) {
   // before the product channel has named the channel it features, the checks are the product channel's own, so a
   // failure there (X Layer out of reach) is visible in the hero instead of a blank
   const feat = () => S.feat || (S.own.error ? S.own : null);
-  const hero = liveHero(feat, { label: 'The mirror, checked in this browser', hold: !!r.watch, auto: true, publish: true,
+  const hero = liveHero(feat, { label: 'The mirror, checked in this browser', hold: !!r.watch, publish: true, shot: HERO_SHOT,
     head: [h('h1', {}, LANDING_H1)],
     body: [h('p', { class: 'lede' }, LANDING_LEDE)] });
   const T = proofTotals();
   const liveN = h('span', {}, '0 of 5');
-  const liveL = h('span', {}, 'checks passed in your browser just now');
+  const liveL = h('span', {}, 'checks passed just now, in your browser');
   const stat = (n, l, extra) => h('div', { class: 'stat' }, h('p', { class: 'stat-n' }, n), h('p', { class: 'stat-l' }, l), extra || null);
   const proofStrip = h('section', { class: 'proof-strip', 'aria-label': 'Proof' },
     h('div', { class: 'stats' },
@@ -704,40 +775,50 @@ function landingView(r = {}) {
       stat(liveN, liveL)),
     h('p', { class: 'stats-src' }, link('/proof', {}, 'How these were measured'), ' · from the proof log, real releases only'),
     gatewayNote());
-  const works = h('section', { class: 'works', 'aria-label': 'Works with' }, h('p', {}, h('span', { class: 'works-k' }, 'Works with'), ['GitHub Releases', 'X Layer', 'TapeOut DeWEB', 'TapeRelay'].map((w) => h('span', { class: 'wm' }, w))));
+  const works = h('section', { class: 'works', 'aria-label': 'Works with' }, h('p', {}, h('span', { class: 'works-k' }, 'Works with'),
+    [['tag', 'GitHub Releases'], ['layers', 'X Layer'], ['globe', 'TapeOut DeWEB'], ['nodes', 'TapeRelay']].map(([i, w]) => h('span', { class: 'wm' }, svg(ICON[i]), w))));
+  // the incident, in its own words, on a band of its own
+  const quote = h('section', { class: 'quote-band' }, h('figure', { class: 'quote-in' },
+    h('blockquote', {}, h('p', {}, '“Authenticated administrators were served the legitimate EmEditor MSI. Unauthenticated public visitors were redirected to a trojanized MSI.”')),
+    h('figcaption', {}, h('strong', {}, 'Microsoft Security Experts'), ', on EmEditor’s download page, December 2025 · ', ext(EMED.src.ms, 'Source', extSvg()))));
   const split = splitMovement();
-  const benefit = (t, p) => h('div', { class: 'benefit' }, h('span', { class: 'b-mark', 'aria-hidden': 'true' }), h('h3', {}, t), h('p', {}, p));
-  const benefits = h('section', { class: 'mv benefits' },
-    h('p', { class: 'eyebrow' }, 'Why Unswappable'),
+  const item = (icon, t, p) => h('div', { class: 'feat' }, h('span', { class: 'f-ic' }, svg(ICON[icon])), h('h3', {}, t), h('p', {}, p));
+  const grid = h('section', { class: 'mv feat-grid' },
     h('h2', {}, 'A download page that proves every file.'),
-    h('div', { class: 'b-grid' },
-      benefit('The page can’t be swapped', 'The download page and every release record live in the publisher’s own container on X Layer. Changing either takes a public, dated transaction.'),
-      benefit('Every block is checked before it’s saved', 'Files arrive in 1 MiB blocks named by their SHA-256. The browser re-hashes each one and checks the whole file against the record. A block that doesn’t match is refused, and nothing is saved.'),
-      benefit('Proof anyone can re-run', h('span', {}, 'One command checks a channel from your own terminal, with no key and no wallet. ', link('/docs/quick-start', {}, 'Run it yourself'), '.'))));
+    h('div', { class: 'feat-list' },
+      item('page', 'The page can’t be swapped', 'The page and its records live in the publisher’s own container on X Layer.'),
+      item('blocks', 'Every block is checked', 'Each block is re-hashed in the browser before anything is saved.'),
+      item('refuse', 'A mismatch is refused', 'One wrong byte, and the file is never handed over.'),
+      item('terminal', 'Proof anyone can re-run', h('span', {}, 'One command, no key, no wallet. ', link('/docs/quick-start', {}, 'Run it yourself'), '.')),
+      item('browser', 'Nothing to install', 'No extension and no wallet: it runs in any browser.'),
+      item('chain', 'A public history', 'Each release names the one before it, in a dated record.')));
   const step = (n, t, p) => h('li', { class: 'step' }, h('span', { class: 'n', 'aria-hidden': 'true' }, String(n)), h('h3', {}, t), h('p', {}, p));
-  const steps = h('section', { class: 'mv steps' },
-    h('div', { class: 'steps-copy' },
-      h('p', { class: 'eyebrow' }, 'For publishers'),
-      h('h2', {}, 'Publish a release in one command.'),
-      h('ol', { class: 'step-list' },
-        step(1, 'Publish from your CLI or GitHub Action', 'Every file must equal the checksums you already publish, or nothing is published.'),
-        step(2, 'The release is recorded on X Layer', 'In your own channel, with the transaction that wrote it and the release before it.'),
-        step(3, 'Visitors download through a page that checks every block', 'No extension and no wallet: it runs in any browser.')),
-      h('div', { class: 'cta' }, link('/docs', { class: 'btn primary' }, 'Read the docs'), link('/pricing', { class: 'btn ghost' }, 'Pricing'))),
-    h('div', { class: 'steps-code' }, codeBlock(`# see the plan and its cost first, with no key\n${CMD.dryRun}\n\n# open your channel once, then publish each release\n${CMD.create}\n${CMD.publish}`, 'shell')));
+  const pub = h('section', { class: 'mv pub' },
+    h('div', { class: 'pub-split' },
+      h('div', { class: 'pub-copy' },
+        h('p', { class: 'eyebrow' }, 'For publishers'),
+        h('h2', {}, 'Publish a release in one command.'),
+        h('ol', { class: 'step-list' },
+          step(1, 'Install the CLI', 'One command, from Unswappable’s own release.'),
+          step(2, 'Publish from your build', 'Every file must equal the checksums you already publish.'),
+          step(3, 'Share the page', 'Every visitor’s browser checks each block before it saves.')),
+        h('div', { class: 'cta' }, link('/docs', { class: 'btn primary' }, 'Read the docs'), link('/pricing', { class: 'btn ghost' }, 'Pricing'))),
+      terminal(TERM, 'Real output, from this repository’s CLI: a dry run plans the publish and sends nothing; verify re-runs every check a release page runs.')),
+    h('div', { class: 'pub-code' }, codeBlock(`# install the CLI, from Unswappable’s own release\n${INSTALL}\n\n# publish a release: every file must equal your published checksums\n${CMD.publish}`, 'shell')));
   const built = pages.builtOn({ landing: true });
-  const band = h('section', { class: 'band' }, h('div', { class: 'band-in' },
+  // the closing call to action, on the one accent colour, edge to edge
+  const band = h('section', { class: 'band accent' }, h('div', { class: 'band-in' },
     h('h2', {}, 'Give your users a download page nobody can swap.'),
     h('p', {}, 'Free for open source. Your first release takes one command.'),
-    h('div', { class: 'cta' }, link('/docs', { class: 'btn primary' }, tipSvg(), h('span', {}, 'Publish your releases')), link('/proof', { class: 'btn ghost' }, 'See the proof'))));
-  const el = h('div', { class: 'landing' }, hero.el, proofStrip, works, split.el, benefits, steps, built, band);
+    h('div', { class: 'cta' }, link('/docs', { class: 'btn on-accent' }, 'Get started'), link('/proof', { class: 'btn ghost on-accent-ghost' }, 'See the proof'))));
+  const el = h('div', { class: 'landing' }, hero.el, proofStrip, works, quote, split.el, grid, pub, built, band);
   return {
     el,
     update() {
       hero.update();
       const p = progressOf(feat());
       const lost = !!feat()?.error;
-      const t = lost ? 'not checked' : `${p.passed} of 5`, l = lost ? 'X Layer didn’t answer your browser just now' : 'checks passed in your browser just now';
+      const t = lost ? 'not checked' : `${p.passed} of 5`, l = lost ? 'X Layer didn’t answer your browser just now' : 'checks passed just now, in your browser';
       if (liveN.textContent !== t) liveN.textContent = t;
       if (liveL.textContent !== l) liveL.textContent = l;
       setTitle('Unswappable: releases nobody can swap');
@@ -747,25 +828,24 @@ function landingView(r = {}) {
 }
 
 /** The problem, in one picture: one download button, two files. The genuine MSI fills the record's outline; the
- *  trojanized one, served to everyone else from the same button, draws another stroke and is struck through. */
+ *  trojanized one, served to everyone else from the same button, draws another stroke and is struck through. Both are
+ *  drawn finished at once: nothing on the landing rests as an empty outline. */
 function splitMovement() {
   const a = h('canvas', { class: 'pair-cv' }), b = h('canvas', { class: 'pair-cv' });
   const record = strokeOf(EMED.genuine);
-  const sa = new Stroke(a, record, { blocks: 1, fill: 0.78, lazy: true, wet: 40 });
-  const sb = new Stroke(b, record, { blocks: 1, fill: 0.78, lazy: true });
+  const sa = new Stroke(a, record, { blocks: 1, fill: 0.78, wet: 40 });
+  const sb = new Stroke(b, record, { blocks: 1, fill: 0.78 });
   // the administrators' file is the genuine one, and its SHA-256 equals the published one, so it fills the outline
   if (EMED.genuine === record.key) sa.setChecked(1, { animate: false });
   // everyone else's file has another SHA-256: its own stroke lies over the outline, refused
   if (EMED.trojan !== record.key) sb.setForeign(strokeOf(EMED.trojan));
   const el = h('section', { class: 'mv mv-split' },
-    h('div', { class: 'split-copy' },
-      h('p', { class: 'eyebrow' }, 'The problem'),
-      h('h2', {}, 'One download button. Two files.'),
-      h('blockquote', {}, h('p', {}, '“Authenticated administrators were served the legitimate EmEditor MSI. Unauthenticated public visitors were redirected to a trojanized MSI.”'), h('footer', {}, 'Microsoft Security Experts, on EmEditor’s download page, December 2025 · ', ext(EMED.src.ms, 'Source', extSvg()))),
-      h('p', { class: 'split-close' }, 'With Unswappable every visitor reads the same record, and the browser refuses any block that doesn’t match it.')),
     h('div', { class: 'pair' },
       h('figure', { class: 'pair-a' }, a, h('figcaption', {}, h('strong', {}, 'What administrators got. '), 'Its SHA-256 equals the one Emurasoft published, so it fills the outline.')),
-      h('figure', { class: 'pair-b' }, b, h('figcaption', {}, h('strong', {}, 'What everyone else got. '), 'Another file with the same name: its bytes draw another stroke, so it can’t fill the outline.'))));
+      h('figure', { class: 'pair-b' }, b, h('figcaption', {}, h('strong', {}, 'What everyone else got. '), 'Another file with the same name: it draws another stroke, refused.'))),
+    h('div', { class: 'split-copy' },
+      h('h2', {}, 'One download button. Two files.'),
+      h('p', { class: 'split-close' }, 'With Unswappable every visitor reads the same public record, and the browser refuses any block that doesn’t match it.')));
   return { el, destroy() { sa.destroy(); sb.destroy(); } };
 }
 
@@ -838,11 +918,22 @@ const NOT_INSTALLER = /(checksums?|sha256sums?|\.sig$|\.asc$|\.sbom|\.spdx|\.int
 
 const detected = detectDevice().then((d) => { S.device = d; }).catch(() => { S.device = null; });
 
+/** when the release came out: the upstream date its notes give ("published upstream <ISO time>"), else the day it was
+ *  published to this channel */
+function releasedOn(release) {
+  const m = /published upstream (\d{4}-\d{2}-\d{2}T[\d:.]+Z)/.exec(release.notes || '');
+  const t = m ? Date.parse(m[1]) : NaN;
+  return Number.isFinite(t) ? fmtDay(t / 1000) : fmtDay(release.publishedAt);
+}
+const PLAT_ICON = { Windows: 'windows', macOS: 'macos', Linux: 'linux', Android: 'android' };
+
 /**
- * A release page. Its head is drawn at once from the address (the version is the headline and never changes); the
- * channel's name, the record and the files fill in as X Layer answers. The first action is one big button for this
- * device's build, with a platform switcher; every other build is a row in a compact table. The X Layer record is one
- * line that opens to the record card, the receipt, the five checks and the lying-node demo.
+ * A release page, built around the product: an app tile, the product's name, "v4.6.13 · released 27 Nov 2026" and,
+ * for a mirror, a small badge whose full note opens from it. The first action is one big button for this device's build,
+ * with a platform chooser (on a phone, the chooser and "Send to my computer" lead); every build is a compact row below.
+ * The hashes, the receipt and the five checks are behind one "Verification" disclosure; the facts sit beside.
+ * The head is drawn at once from the address (the version is in it from the first paint); the name fills in once the
+ * channel's record has been read.
  * focus: 'download' focuses the big button; 'watch' starts that file's checked download on arrival, without saving it.
  */
 function releaseView(version, focus, vc = viewChannel({})) {
@@ -853,13 +944,19 @@ function releaseView(version, focus, vc = viewChannel({})) {
   const viaName = h('span', {}, '');
   const via = vc.own ? null : h('p', { class: 'via' }, h('strong', {}, `Channel ${vc.channel}`), viaName, '. Shown inside Unswappable’s page, checked in this browser. ', ownSiteLink(vc.channel, `/r/${version}`));
   const sub = h('p', { class: 'rel-sub' }, 'Reading this release’s record on X Layer…');
-  const rec = h('div', { class: 'record', 'aria-live': 'polite' }, h('p', { class: 'rk' }, 'Recorded on X Layer'), h('p', { class: 'rv wait' }, 'Reading the transaction that wrote this release…'));
-  const pubSlot = h('div', { class: 'pub-slot' });
+  const title = h('h1', { class: 'app-name', 'aria-busy': 'true' });
+  const when = h('span', { class: 'app-when' });
+  const badgeSlot = h('span', { class: 'badge-slot' });
+  const appHead = h('div', { class: 'app-head' },
+    h('span', { class: 'app-tile' }, svg(APP_TILE)),
+    h('div', { class: 'app-id' }, title, h('p', { class: 'app-meta' }, h('span', { class: 'app-ver' }, version), when, badgeSlot)));
+  const rec = h('section', { class: 'record', 'aria-live': 'polite' }, h('p', { class: 'rk' }, 'Recorded on X Layer'), h('p', { class: 'rv wait' }, 'Reading the transaction that wrote this release…'));
+  const factsSlot = h('div', { class: 'facts-slot' });
   const panelSlot = h('div', { class: 'rel-lead' });
   const head = h('section', { class: 'rel-head' },
-    h('div', { class: 'rel-title' }, h('p', { class: 'crumb' }, crumb), via, h('h1', {}, version), sub, panelSlot),
-    h('aside', { class: 'rel-side' }, rec, gatewayNote(), pubSlot));
-  const body = h('div', { class: 'rel-body' });
+    h('div', { class: 'rel-title' }, h('p', { class: 'crumb' }, crumb), via, appHead, sub, panelSlot),
+    h('aside', { class: 'rel-side' }, gatewayNote(), factsSlot));
+  const body = h('div', { class: 'rel-body' }, rec);
   const el = h('div', { class: 'release' }, h('div', { class: 'release-in' }, head, body));
   let built = null, devicePending = true, watched = false;
   Promise.race([detected, new Promise((r) => setTimeout(r, 400))]).then(() => { devicePending = false; changed(); });
@@ -870,7 +967,7 @@ function releaseView(version, focus, vc = viewChannel({})) {
       const cs = vc.cs() || null, ix = cs?.index, x = cs?.releases.get(version);
       if (!vc.own && cs) put(viaName, channelName(cs) ? `, ${channelName(cs)}` : '');
       if (!cs) { setTitle(`${version} on Unswappable`); return; }
-      if (ix) put(crumb, ix.name);
+      if (ix) { put(crumb, ix.name); if (title.textContent !== productOf(cs)) { title.textContent = productOf(cs); title.removeAttribute('aria-busy'); } }
       if (!built) {
         const listed = ix?.releases?.some((e) => e.version === version), c3 = checkOf(cs, 'releases');
         const msg = !ix ? (cs.error ? (cs.unreachable ? NO_REACH : `This channel could not be checked: ${cs.error}`) : 'Reading the channel on X Layer…')
@@ -882,11 +979,11 @@ function releaseView(version, focus, vc = viewChannel({})) {
         if (!x) { if (listed === false || (ix && !x && (c3?.state === 'bad' || c3?.state === 'unreach' || cs.unreachable))) card.none(msg); }
         setTitle(`${version} on Unswappable`);
         if (!x || devicePending) return;
-        const { release } = x, up = release.source?.url ? upstreamLink(release.source.url) : null;
-        // the mirror says so on screen, in one line: it is a mirror, of whom, and checked against what
-        clear(sub).append(...[`${release.title}, published to this channel on ${fmtDay(release.publishedAt)}.`, up ? [' Upstream: ', up, '.'] : [], ix?.mirror ? [' ', h('span', { class: 'mirror-inline' }, 'Independent mirror, not affiliated with the publisher.')] : []].flat());
-        const pb = publisherBlock(release);
-        if (pb) pubSlot.append(pb);
+        const { release } = x;
+        put(when, ` · released ${releasedOn(release)}`);
+        if (ix?.mirror) badgeSlot.append(mirrorBadge(ix, release));
+        sub.hidden = true;
+        factsSlot.append(releaseFacts(cs, x));
         built = buildRelease(cs, x, strokes);
         panelSlot.append(built.top);
         body.append(built.el);
@@ -898,16 +995,44 @@ function releaseView(version, focus, vc = viewChannel({})) {
       built.update();
       card.update(cs, x);
       if (focus === 'watch' && !watched && built.panel) { watched = true; built.panel.ui().run('real', { save: false }); }
-      setTitle(`${x.release.title}${vc.own ? '' : ` · channel ${vc.channel}`} on Unswappable`);
+      setTitle(`${productOf(cs)} ${version}${vc.own ? '' : ` · channel ${vc.channel}`} on Unswappable`);
     },
     destroy() { for (const s of strokes) s.destroy(); built?.destroy?.(); },
   };
 }
 
+/** a mirror's small badge; its full note (whose software, not affiliated, checked against what) opens from it */
+function mirrorBadge(ix, release) {
+  const note = String(ix.mirror?.note || 'Independent mirror, not affiliated with the publisher.');
+  return h('details', { class: 'badge-pop' }, h('summary', {}, 'Independent mirror'),
+    h('div', { class: 'pop' }, h('p', {}, note), release.source?.url ? h('p', {}, 'Upstream: ', upstreamLink(release.source.url)) : null));
+}
+
+/** the facts beside the download: version, dates, channel, files, upstream, the publisher's checksums, license */
+function releaseFacts(cs, x) {
+  const { release } = x;
+  const row = (k, ...v) => h('div', { class: 'fact' }, h('dt', {}, k), h('dd', {}, ...v));
+  const total = release.files.reduce((n, f) => n + f.size, 0);
+  const lic = /```\s*\n\s*(MIT License|Apache License|GNU GENERAL PUBLIC LICENSE|BSD)/i.exec(release.notes || '');
+  const licName = lic ? ({ 'mit license': 'MIT', 'apache license': 'Apache 2.0', 'gnu general public license': 'GPL', bsd: 'BSD' })[lic[1].toLowerCase()] : null;
+  const pb = publisherBlock(release);
+  return h('section', { class: 'rel-facts', 'aria-label': 'About this release' },
+    h('dl', {},
+      row('Version', release.version),
+      row('Released', releasedOn(release)),
+      row('On this channel', fmtDay(release.publishedAt)),
+      row('Channel', h('span', { class: 'mono-ish' }, cs.channel), cs.index?.mirror ? h('span', { class: 'fact-note' }, ' · independent mirror') : null),
+      row('Files', `${plural(release.files.length, 'file')}, ${fmtBytes(total)}`),
+      release.source?.url ? row('Upstream', upstreamLink(release.source.url)) : null,
+      licName ? row('License', h('a', { href: '#license', onclick: (e) => { e.preventDefault(); const d = document.getElementById('license'); if (d) { d.open = true; d.scrollIntoView({ block: 'center' }); } } }, licName)) : null),
+    pb);
+}
+
 /**
- * The X Layer record: one line (recorded in block N by transaction T, never rewritten, n of 5 checks) and, opened,
- * the record card, the receipt as X Layer returned it to this browser, the five checks and the lying-node demo. If X
- * Layer could not be asked it says so and claims nothing; only a record that was read and differs "did not check out".
+ * The X Layer record, in the main column: one visible line (recorded in block N by transaction T, never rewritten, n
+ * of 5 checks) and one "Verification" disclosure with every file's SHA-256, the receipt as X Layer returned it to this
+ * browser (expanded), the record's details, the five checks and the lying-node demo. If X Layer could not be asked it
+ * says so and claims nothing; only a record that was read and differs "did not check out".
  */
 function recordCard(version, rec, getPanel) {
   let key = '', rx = null, rxBody = null, checksN = null, zb = null;
@@ -923,22 +1048,25 @@ function recordCard(version, rec, getPanel) {
         if (!r) put(h('p', { class: 'rv wait' }, 'Reading the transaction that wrote this release…'));
         else if (r.ok) {
           rxBody = h('div', { class: 'rx-body' }, h('p', { class: 'rx-wait' }, 'Reading the receipt from X Layer…'));
-          // exam 3, T2: an explorer can stop a browser at a "Verify you are human" page, so the record opens to its
-          // receipt first, already expanded: the record can be checked without leaving this page
+          // exam 3, T2: an explorer can stop a browser at a "Verify you are human" page, so the receipt is shown here,
+          // expanded, as X Layer returned it: the record can be checked without leaving this page
           rx = h('section', { class: 'receipt open' }, h('h3', { class: 'rx-h' }, 'The receipt, as X Layer returned it to this browser'), rxBody);
           checksN = h('span', {}, '');
           zb = zhengBlock(() => cs, { size: 's', title: 'This channel, checked in this browser', gloss: false, tier: false });
           const lie = h('button', { type: 'button', class: 'btn ghost sm' }, 'Try it with a lying node');
           lie.onclick = () => { const pn = getPanel(); if (pn) { pn.el.scrollIntoView?.({ block: 'center' }); pn.ui().run('lying'); } };
+          const hashes = h('div', { class: 'hashes' }, h('h3', { class: 'rx-h' }, 'SHA-256 of every file, as recorded'),
+            h('ul', {}, x.release.files.map((f) => h('li', {}, h('span', { class: 'h-name' }, fileName(f.name)), h('code', { class: 'hex', title: f.sha256 }, hexGroups(f.sha256)), copyBtn(f.sha256, `Copy the SHA-256 of ${f.name}`)))));
           put(
             h('p', { class: 'rv' }, 'Recorded in block ', ext(explorerBlock(r.block), fmtN(r.block)), ' by transaction ', ext(okxExplorerTx(r.tx), h('code', {}, shortHash(r.tx, 6))), '.'),
             h('p', { class: 'rt' }, 'Never rewritten since. ', checksN),
-            h('details', { class: 'vmore' }, h('summary', {}, 'The receipt, the record and the five checks'),
+            h('details', { class: 'vmore' }, h('summary', {}, svg(ICON.refuse.replace('m9.5 10 5 5M14.5 10l-5 5', 'm9 12 2.2 2.2L15.5 10')), h('span', { class: 'vm-t' }, 'Verification'), h('span', { class: 'vm-d' }, 'Every file’s SHA-256, the receipt and the five checks')),
               h('div', { class: 'vmore-in' },
                 rx,
                 h('p', { class: 'rt' }, `${fmtWhen(r.time)}. Checked in this browser at ${fmtClock(r.at)}.`),
                 h('p', { class: 'rmeta' }, `Channel ${cs.ch.channel}, container `, ext(explorerAddress(cs.ch.container), h('code', {}, shortHash(cs.ch.container, 4))), '. ', x.release.prev ? `It names the release before it, ${x.release.prev.version}, by its hash.` : 'The first release in this channel.'),
                 h('p', { class: 'rx-also' }, 'Open it in ', ext(okxExplorerTx(r.tx), 'OKX Explorer', extSvg())),
+                hashes,
                 zb.el,
                 h('div', { class: 'lie' }, h('p', {}, h('strong', {}, 'A node that lies. '), 'The same checked download, but this page alters every answer one storage node sends. Every altered block is refused.'), lie))));
         } else if (r.unreachable) {
@@ -960,8 +1088,9 @@ function recordCard(version, rec, getPanel) {
 }
 
 /**
- * The download panel: one big button for the chosen build, a switcher for the others, and the stroke of that one file
+ * The download panel: one big button for the chosen build, a chooser for the others, and the stroke of that one file
  * only, which inks block by block as this browser checks it. A row in "All builds" loads its file here and starts it.
+ * On a phone the chooser and "Send to my computer" lead: these are desktop builds.
  */
 function downloadPanel(cs, version, files, strokes, uis) {
   const installers = files.filter((f) => !NOT_INSTALLER.test(f.name) && platformOf(f.name).os);
@@ -971,13 +1100,14 @@ function downloadPanel(cs, version, files, strokes, uis) {
   const osRow = h('div', { class: 'seg', role: 'group', 'aria-label': 'Platform' });
   const archRow = h('div', { class: 'seg chips', role: 'group', 'aria-label': 'Build' });
   const slot = h('div', { class: 'dl-slot' });
-  const share = (navigator.share || navigator.clipboard) && (PHONE.matches || S.device?.os === 'android' || S.device?.os === 'ios')
-    ? h('button', { type: 'button', class: 'btn ghost send' }, 'Send to my computer') : null;
-  const el = h('div', { class: 'dl-main' }, osRow, archRow, share, slot);   // on a phone, Send to my computer comes first: these are desktop builds
+  const phone = PHONE.matches || S.device?.os === 'android' || S.device?.os === 'ios';
+  const share = (navigator.share || navigator.clipboard) && phone
+    ? h('button', { type: 'button', class: 'btn primary send' }, svg(ICON.send), h('span', {}, 'Send to my computer')) : null;
+  const el = h('div', { class: `dl-main${share ? ' sends' : ''}` }, h('div', { class: 'choose' }, osRow, archRow), share, slot);
   let cur = null;
   const draw = () => {
     const p = platformOf(cur.f.name);
-    clear(osRow).append(...OS_ORDER.filter((o) => installers.some((f) => platformOf(f.name).os === o)).map((o) => h('button', { type: 'button', class: o === p.os ? 'on' : '', 'aria-pressed': String(o === p.os), onclick: () => { const g = byPlat(o, platformOf(cur.f.name).arch)[0] || byPlat(o)[0]; if (g) select(g); } }, o)));
+    clear(osRow).append(...OS_ORDER.filter((o) => installers.some((f) => platformOf(f.name).os === o)).map((o) => h('button', { type: 'button', class: o === p.os ? 'on' : '', 'aria-pressed': String(o === p.os), onclick: () => { const g = byPlat(o, platformOf(cur.f.name).arch)[0] || byPlat(o)[0]; if (g) select(g); } }, svg(ICON[PLAT_ICON[o]]), h('span', {}, o))));
     const mine = installers.filter((f) => platformOf(f.name).os === p.os).sort((a, b) => ARCH_ORDER.indexOf(platformOf(a.name).arch) - ARCH_ORDER.indexOf(platformOf(b.name).arch) || platformOf(a.name).musl - platformOf(b.name).musl);
     clear(archRow).append(...(mine.length > 1 ? mine.map((f) => { const q = platformOf(f.name); return h('button', { type: 'button', class: f === cur.f ? 'on' : '', 'aria-pressed': String(f === cur.f), onclick: () => select(f) }, `${q.arch || 'other'}${q.musl ? ' · musl' : ''}`); }) : []));
     archRow.hidden = mine.length < 2;
@@ -993,23 +1123,24 @@ function downloadPanel(cs, version, files, strokes, uis) {
   }
   if (share) share.onclick = async () => {
     const url = location.href.replace(/\/(watch|download)$/, '');
+    const say = (t) => { share.lastChild.textContent = t; };
     try {
       if (navigator.share) { await navigator.share({ title: `${cur.f.name} · ${version}`, text: 'Download and check it on your computer:', url }); return; }
     } catch (e) { if (e?.name === 'AbortError') return; }
-    try { await navigator.clipboard.writeText(url); share.textContent = 'Link copied. Open it on your computer.'; } catch { share.textContent = url; }
+    try { await navigator.clipboard.writeText(url); say('Link copied. Open it on your computer.'); } catch { say(url); }
   };
   select(first);
   return { el, select, ui: () => cur.ui, button: () => cur.button, file: () => cur.f, get stroke() { return cur.stroke; } };
 }
 
-/** the chosen build: big button, size and the promise, its stroke, its status line, Cancel, and its SHA-256 */
+/** the chosen build: big button, size and the promise, its stroke, its status line, Cancel and its file name */
 function mainFile(f, label, { cs, version, strokes, uis }) {
   const n = blocksOf(f.size);
   const cv = h('canvas', { class: 'big-cv' });
   const stroke = new Stroke(cv, strokeOf(f.sha256), { blocks: n, joints: exactJoints(f.size), ticks: PHONE.matches ? 'ticks' : 'numbers', seams: true, fill: 0.8, wet: 36, wrongBand: 36, trace: 'ink2', line: 1.8, tone: 30 });
   strokes.push(stroke);
   const status = h('div', { class: 'dl-status', 'aria-live': 'polite' });
-  const btn = h('button', { type: 'button', class: 'btn primary big' }, tipSvg(), h('span', {}, `Download for ${label}`));
+  const btn = h('button', { type: 'button', class: 'btn primary big' }, svg(ICON.download), h('span', {}, `Download for ${label}`));
   const cancel = h('button', { type: 'button', class: 'btn ghost sm cancel', hidden: true }, 'Cancel');
   // no file of a release is handed over before that release's X Layer record has checked out in this browser
   const ui = downloadUI(f, stroke, status, [btn], cancel, { gate: () => recordGate(cs, version), keep: btn });
@@ -1019,28 +1150,28 @@ function mainFile(f, label, { cs, version, strokes, uis }) {
     h('div', { class: 'dl-act' }, h('div', { class: 'btns' }, btn, cancel), h('p', { class: 'dl-meta' }, h('span', { class: 'fsize' }, fmtBytes(f.size)), ' · checked block by block before it’s saved')),
     h('div', { class: 'fstroke' }, cv),
     status,
-    h('div', { class: 'fmeta' }, h('p', { class: 'fname' }, f.name), shaLine(f.sha256))));
+    h('div', { class: 'fmeta' }, h('p', { class: 'fname' }, fileName(f.name)))));
   return { el, stroke, ui, button: btn, f };
 }
 
-/** every build of the release, one compact row each: platform, architecture, file, size, its SHA-256, Download */
+/** every build of the release, one compact row each: its platform, file and size, and a download button */
 function buildsTable(files, panel) {
   const rows = [...files].sort((a, b) => {
     const pa = platformOf(a.name), pb = platformOf(b.name);
     const oa = pa.os ? OS_ORDER.indexOf(pa.os) : 9, ob = pb.os ? OS_ORDER.indexOf(pb.os) : 9;
     return oa - ob || ARCH_ORDER.indexOf(pa.arch) - ARCH_ORDER.indexOf(pb.arch) || pa.musl - pb.musl || a.name.localeCompare(b.name);
   });
-  const copyIcon = (sha) => h('button', { type: 'button', class: 'copy-ic', 'aria-label': 'Copy the SHA-256', title: 'Copy the SHA-256', onclick: (e) => copyText(sha, e.currentTarget) }, svg('<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 11V3.5A1.5 1.5 0 0 1 5 2h6" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>'));
   return h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl builds' },
-    h('thead', {}, h('tr', {}, ['Platform', 'Architecture', 'File', 'Size', 'SHA-256', ''].map((c) => h('th', { scope: 'col' }, c)))),
+    h('thead', {}, h('tr', {}, ['Platform', 'File', 'Size', ''].map((c, i) => h('th', { scope: 'col', class: i === 3 ? 'sr-th' : null }, c || 'Download')))),
     h('tbody', {}, rows.map((f) => {
       const p = platformOf(f.name);
-      const go = h('button', { type: 'button', class: 'btn ghost sm', 'aria-label': `Download ${f.name}` }, 'Download');
+      const arch = p.os === 'macOS' ? ({ arm64: 'Apple silicon', x64: 'Intel' }[p.arch] || p.arch) : p.arch;
+      const go = h('button', { type: 'button', class: 'dl-ic', 'aria-label': `Download ${f.name}`, title: `Download ${f.name}` }, svg(ICON.download));
       go.onclick = () => { panel.select(f, { run: { save: true } }); panel.el.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); };
       return h('tr', { class: 'file build' },
-        h('td', { 'data-k': 'Platform' }, p.os || 'Other'), h('td', { 'data-k': 'Architecture' }, p.arch ? `${p.arch}${p.musl ? ' (musl)' : ''}` : '-'),
-        h('td', { class: 'fname mono' }, f.name), h('td', { class: 'fsize num' }, fmtBytes(f.size)),
-        h('td', { class: 'sha-cell' }, h('code', { class: 'hex', title: f.sha256 }, shortHash(f.sha256, 6)), copyIcon(f.sha256)),
+        h('td', { class: 'plat' }, svg(ICON[PLAT_ICON[p.os] || 'file']), h('span', { class: 'plat-t' }, h('span', {}, p.os || 'Other'), arch ? h('span', { class: 'plat-a' }, `${arch}${p.musl ? ', musl' : ''}`) : null)),
+        h('td', { class: 'fname' }, fileName(f.name)),
+        h('td', { class: 'fsize num' }, fmtBytes(f.size)),
         h('td', { class: 'go' }, go));
     }))));
 }
@@ -1099,7 +1230,7 @@ function publisherBlock(release) {
   const nameOf = (u) => { try { const x = new URL(u); if (/\/releases\/tag\//.test(x.pathname)) return 'GitHub release digests'; return x.pathname.split('/').filter(Boolean).pop() || x.host; } catch { return u; } };
   return h('div', { class: 'publisher' },
     h('p', { class: 'rk' }, 'The publisher’s own checksums'),
-    h('p', {}, `${equal.length === release.files.length ? `All ${release.files.length}` : `${equal.length} of ${release.files.length}`} files equal the SHA-256 their publisher published, compared before this release was recorded${Number.isFinite(at) ? `, on ${fmtDay(at)}` : ''}:`),
+    h('p', {}, `${equal.length === release.files.length ? `All ${release.files.length}` : `${equal.length} of ${release.files.length}`} files equal them, compared before this release was recorded${Number.isFinite(at) ? `, on ${fmtDay(at)}` : ''}:`),
     h('ul', {}, [...bySource].map(([u, n]) => h('li', {}, ext(u, nameOf(u), extSvg()), h('span', {}, ` ${plural(n, 'file')}`)))));
 }
 

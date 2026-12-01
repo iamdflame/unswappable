@@ -41,13 +41,16 @@ const r = await build({
 });
 // the mark: 正 (Noto Serif SC Black's own five contours), four strokes inked and the last a traced outline
 const { zhengMarkSvg } = await import(new URL('./src/zheng.mjs', import.meta.url));
-// the announcement bar, from the proof log's latest published release, exactly as app.js draws it at runtime
-const latestCase = (await readFile(join(root, '..', 'proof', 'cases.jsonl'), 'utf8')).split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.result === 'published').pop();
-const announce = latestCase ? `<div class="announce"><p><span class="ann-k">New</span> OKX’s onchainos ${latestCase.tag}, mirrored. All ${latestCase.files} files match the SHA-256 their publisher published. <a href="#/c/1420.2.265/r/${latestCase.tag}">See it<span aria-hidden="true"> →</span></a></p></div>` : '';
-await writeFile(join(dist, 'index.html'), (await readFile(join(root, 'index.html'), 'utf8')).replace('<!--MARK-->', zhengMarkSvg({ cls: 'mark' })).replace('<!--ANNOUNCE-->', announce));
+// the announcement bar: Unswappable's own release, shipped through Unswappable, exactly as app.js draws it at runtime
+const announce = '<div class="announce"><p><span class="ann-k">New</span> Unswappable v0.1.0 ships through Unswappable · <a href="#/r/v0.1.0">install it in one command<span aria-hidden="true"> →</span></a></p></div>';
+// the static header and hero icons are the same markup app.js draws (src/icons.mjs)
+const { ICON } = await import(new URL('./src/icons.mjs', import.meta.url));
+await writeFile(join(dist, 'index.html'), (await readFile(join(root, 'index.html'), 'utf8')).replace('<!--MARK-->', zhengMarkSvg({ cls: 'mark' })).replace('<!--ANNOUNCE-->', announce).replaceAll('<!--CHEV-->', ICON.chevron).replace('<!--EXT-->', '<svg class="ext" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5h5v5M9.2 2.8 2.8 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>'));
 await copyFile(join(root, 'src/app.css'), join(dist, 'app.css'));
 // the link-preview card (index.html's og:image), rendered from scratch/og/og.html; crawlers read it from the gateway tier
 await copyFile(join(root, 'og.jpg'), join(dist, 'og.jpg'));
+// the landing hero's window: a real screenshot of a finished release page, at 1x and 2x (site/hero, see NOTES round 7)
+for (const f of (await readdir(join(root, 'hero')).catch(() => [])).filter((x) => x.endsWith('.webp'))) await copyFile(join(root, 'hero', f), join(dist, f));
 
 function oklchHex(L, C, hue) {
   const t = (hue * Math.PI) / 180, a = C * Math.cos(t), b = C * Math.sin(t);

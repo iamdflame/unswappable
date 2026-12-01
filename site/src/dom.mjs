@@ -43,34 +43,64 @@ export async function copyText(text, button) {
   catch { /* clipboard blocked: the full value is selectable on screen */ }
 }
 
-/** Minimal, safe markdown for release notes: paragraphs, headings, lists, inline code, code blocks, bold, links (shown as text + URL) */
+/** a bare address as words: a GitHub compare as "v4.6.12 → v4.6.13", a release as "owner/repo v1", else host and path */
+export function urlLabel(url) {
+  let m = /^https:\/\/github\.com\/[^/]+\/[^/]+\/compare\/([^/?#]+?)\.\.\.?([^/?#]+)$/.exec(url);
+  if (m) return `${decodeURIComponent(m[1])} → ${decodeURIComponent(m[2])}`;
+  m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/tag\/([^/?#]+)$/.exec(url);
+  if (m) return `${m[1]} ${decodeURIComponent(m[2])}`;
+  try { const u = new URL(url); const p = u.pathname.replace(/\/$/, '').split('/').filter(Boolean); return `${u.host}${p.length ? `/${p.slice(0, 2).join('/')}` : ''}${p.length > 2 ? '/…' : ''}`; } catch { return url; }
+}
+/** the license a pasted license text names, for its one-line summary */
+const licenseName = (text) => {
+  const t = String(text).trim().split('\n')[0] || '';
+  return /MIT License/i.test(t) ? 'MIT' : /Apache License/i.test(t) ? 'Apache 2.0' : /GNU GENERAL PUBLIC LICENSE/i.test(t) ? 'GPL' : /BSD/i.test(t) ? 'BSD' : 'the upstream text';
+};
+
+/**
+ * Minimal, safe markdown for release notes: paragraphs, headings, lists, inline code, code blocks, bold and links.
+ * Release-page finish: an ISO time reads as a date, a bare address reads as words (still a link), and a license pasted
+ * under a "License" heading folds behind "License: MIT".
+ */
 export function renderNotes(md) {
   const root = h('div', { class: 'notes' });
   const lines = String(md || '').replace(/\r/g, '').split('\n');
-  let list = null, code = null;
+  let list = null, code = null, licHead = null;
+  const link = (url, text) => h('a', { href: url, rel: 'noopener noreferrer nofollow', target: '_blank' }, text);
+  const plain = (s) => s.split(/\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z)\b/).map((p, i) => (i % 2 ? h('time', { datetime: p }, fmtDay(Date.parse(p) / 1000)) : p));
   const inline = (text) => {
     const out = [];
-    const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\[([^\]]+)\]\((https?:\/\/[^)\s]+)\))/g;
+    const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\[([^\]]+)\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
     let last = 0, m;
     while ((m = re.exec(text))) {
-      if (m.index > last) out.push(text.slice(last, m.index));
+      if (m.index > last) out.push(plain(text.slice(last, m.index)));
       if (m[1]) out.push(h('code', {}, m[1].slice(1, -1)));
       else if (m[2]) out.push(h('strong', {}, m[2].slice(2, -2)));
-      else if (m[3]) out.push(h('a', { href: m[5], rel: 'noopener noreferrer nofollow', target: '_blank' }, m[4]));
+      else if (m[3]) out.push(link(m[5], m[4]));
+      else if (m[6]) out.push(link(m[6], urlLabel(m[6])));
       last = re.lastIndex;
     }
-    if (last < text.length) out.push(text.slice(last));
+    if (last < text.length) out.push(plain(text.slice(last)));
     return out;
   };
   for (const line of lines) {
-    if (line.startsWith('```')) { if (code) { root.append(h('pre', {}, h('code', {}, code.join('\n')))); code = null; } else code = []; continue; }
+    if (line.startsWith('```')) {
+      if (code) {
+        const text = code.join('\n').replace(/\n+$/, '');
+        // a license under its own heading: one line, the full text behind it
+        if (licHead) { licHead.replaceWith(h('details', { class: 'license', id: 'license' }, h('summary', {}, `License: ${licenseName(text)}`), h('pre', {}, h('code', {}, text)))); licHead = null; }
+        else root.append(h('pre', {}, h('code', {}, text)));
+        code = null;
+      } else code = [];
+      continue;
+    }
     if (code) { code.push(line); continue; }
     const li = /^\s*[-*]\s+(.*)$/.exec(line);
-    if (li) { if (!list) { list = h('ul'); root.append(list); } list.append(h('li', {}, inline(li[1]))); continue; }
+    if (li) { licHead = null; if (!list) { list = h('ul'); root.append(list); } list.append(h('li', {}, inline(li[1]))); continue; }
     list = null;
     const hd = /^(#{1,4})\s+(.*)$/.exec(line);
-    if (hd) { root.append(h(`h${Math.min(6, hd[1].length + 2)}`, {}, inline(hd[2]))); continue; }
-    if (line.trim()) root.append(h('p', {}, inline(line)));
+    if (hd) { const el = h(`h${Math.min(6, hd[1].length + 2)}`, {}, inline(hd[2])); root.append(el); licHead = /licen[cs]e/i.test(hd[2]) ? el : null; continue; }
+    if (line.trim()) { licHead = null; root.append(h('p', {}, inline(line))); }
   }
   if (code) root.append(h('pre', {}, h('code', {}, code.join('\n'))));
   return root;

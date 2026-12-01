@@ -1,9 +1,11 @@
 // The product's own pages: Pricing, Docs, Proof, Security and limits, Privacy, Terms. Static words, plus figures baked
 // at build time from the raw proof logs in proof/ (virtual:proof, see site/build.mjs), so each number traces to a line
-// in the repo. Commands are the README's, word for word.
-import { h, fmtBytes, fmtN, plural, fmtDay } from './dom.mjs';
+// in the repo. Commands are shown as the installed CLI (npm i -g of Unswappable's own release tarball gives
+// "unswappable"); the docs keep the README's clone form, node bin/unswappable.mjs, under "From a clone".
+import { h, fmtBytes, fmtN, plural, fmtDay, svg, copyText } from './dom.mjs';
 import proof from 'virtual:proof';
 import { SITE_REGISTRY, PROCESSOR_FACTORY, CONTAINER_OPENER, explorerAddress } from '../../src/shared/config.mjs';
+import { ICON } from './icons.mjs';
 
 export const REPO = 'https://github.com/iamdflame/unswappable';
 export const ISSUES = `${REPO}/issues`;
@@ -20,16 +22,24 @@ export function proofTotals() {
   return { files, matched, blocks, failed, releases: published.length, refused: proof.cases.length - published.length, tamper: proof.tamper, latest: published[published.length - 1] || null };
 }
 
-export const CMD = {
-  clone: 'git clone https://github.com/iamdflame/unswappable && cd unswappable && npm install',
-  verify: 'node bin/unswappable.mjs verify 1420.2.265',
-  verifyDl: 'node bin/unswappable.mjs verify 1420.2.265 --download',
-  tamper: 'node bin/unswappable.mjs tamper-demo 1420.2.265',
-  check: 'node bin/unswappable.mjs check ./some-file 1420.2.265',
-  dryRun: 'node bin/unswappable.mjs publish ./dist --channel 1420.2.265 --version v1.2.3 --checksums ./dist/SHA256SUMS --dry-run',
-  create: 'node bin/unswappable.mjs create-channel --name "My Tool"',
-  publish: 'node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums github:you/my-tool@v1.2.3',
-};
+// Unswappable's own release, shipped through Unswappable: channel 1419.2.265 at #/r/v0.1.0, and the same tarball on GitHub
+export const OWN = { version: 'v0.1.0', tgz: `${REPO}/releases/download/v0.1.0/unswappable-0.1.0.tgz`, github: `${REPO}/releases/tag/v0.1.0` };
+export const INSTALL = `npm i -g ${OWN.tgz}`;
+/** every command in two forms: 'npm' (the installed CLI) and 'clone' (the README's node bin/unswappable.mjs) */
+export function commands(form = 'npm') {
+  const bin = form === 'clone' ? 'node bin/unswappable.mjs' : 'unswappable';
+  return {
+    get: form === 'clone' ? 'git clone https://github.com/iamdflame/unswappable && cd unswappable && npm install' : INSTALL,
+    verify: `${bin} verify 1420.2.265`,
+    verifyDl: `${bin} verify 1420.2.265 --download`,
+    tamper: `${bin} tamper-demo 1420.2.265`,
+    check: `${bin} check ./some-file 1420.2.265`,
+    dryRun: `${bin} publish ./dist --channel 1420.2.265 --version v1.2.3 --checksums ./dist/SHA256SUMS --dry-run`,
+    create: `${bin} create-channel --name "My Tool"`,
+    publish: `${bin} publish ./dist --version v1.2.3 --checksums github:you/tool@v1.2.3`,
+  };
+}
+export const CMD = commands('npm');
 export const YAML = `- uses: iamdflame/unswappable@v1
   with:
     dir: dist
@@ -74,19 +84,28 @@ export function makePages(kit) {
   function docsView() {
     const step = (n, title, text, ...kids) => h('li', { class: 'doc-step' }, h('span', { class: 'n', 'aria-hidden': 'true' }, String(n)), h('div', {}, h('h3', {}, title), text ? h('p', {}, text) : null, ...kids));
     const faq = (q, a) => h('details', { class: 'faq' }, h('summary', {}, q), h('p', {}, a));
-    return view(page('docs',
-      head('Docs', 'Publish releases nobody can swap.', 'Everything runs from the CLI in the repository. Checking needs no key and no wallet; publishing needs a wallet that holds your channel.'),
+    // every command in both forms; the tabs choose which one shows (and which one Copy copies)
+    const form = { v: 'npm' };
+    const wbr = (cmd) => cmd.split(/(\/)/).flatMap((p) => (p === '/' ? ['/', h('wbr')] : [p]));
+    const dual = (key) => h('p', { class: 'cmdline dual' },
+      h('code', { 'data-form': 'npm' }, wbr(commands('npm')[key])), h('code', { 'data-form': 'clone' }, wbr(commands('clone')[key])),
+      h('button', { type: 'button', class: 'copy', 'aria-label': 'Copy the command', onclick: (e) => copyText(commands(form.v)[key], e.currentTarget) }, 'Copy'));
+    const tab = (v, label) => h('button', { type: 'button', role: 'tab', class: 'tab', 'aria-selected': String(v === form.v), 'data-form': v, onclick: () => pick(v) }, label);
+    const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'How you run the CLI' }, tab('npm', 'Installed'), tab('clone', 'From a clone'));
+    const art = page('docs',
+      head('Docs', 'Publish releases nobody can swap.', 'Install the CLI from Unswappable’s own release, then check or publish. Checking needs no key and no wallet; publishing needs a wallet that holds your channel.'),
+      tabs,
       sec('quick-start', 'Quick start: check a channel from your terminal',
         h('ol', { class: 'doc-steps' },
-          step(1, 'Get the CLI', null, cmdLine(CMD.clone)),
-          step(2, 'Check a channel', 'Every check the release page runs, from X Layer, with no key.', cmdLine(CMD.verify)),
-          step(3, 'Check a file you have', 'Is this file one the channel released?', cmdLine(CMD.check)),
-          step(4, 'Watch a node lie', 'One storage node serves altered bytes; every altered block is refused.', cmdLine(CMD.tamper)))),
+          step(1, 'Get the CLI', 'Node 22.12 or later. One command, from Unswappable’s own release.', dual('get')),
+          step(2, 'Check a channel', 'Every check the release page runs, from X Layer, with no key.', dual('verify')),
+          step(3, 'Check a file you have', 'Is this file one the channel released?', dual('check')),
+          step(4, 'Watch a node lie', 'One storage node serves altered bytes; every altered block is refused.', dual('tamper')))),
       sec('publish', 'Publish your own releases',
         h('ol', { class: 'doc-steps' },
-          step(1, 'See the plan and its cost first, with no key', 'Your own folder and checksums file, planned against the live mirror channel.', cmdLine(CMD.dryRun)),
-          step(2, 'Open your channel once', 'About 0.0813 OKB: a TapeOut circuit and its container, with this release page. Put DEPLOYER_PRIVATE_KEY in .env, for a wallet with about 0.09 OKB on X Layer.', cmdLine(CMD.create)),
-          step(3, 'Publish each release', 'Every file must equal the checksums you already publish, or nothing is published.', cmdLine(CMD.publish))),
+          step(1, 'See the plan and its cost first, with no key', 'Your own folder and checksums file, planned against the live mirror channel.', dual('dryRun')),
+          step(2, 'Open your channel once', 'About 0.0813 OKB: a TapeOut circuit and its container, with this release page. Put DEPLOYER_PRIVATE_KEY in .env, for a wallet with about 0.09 OKB on X Layer.', dual('create')),
+          step(3, 'Publish each release', 'Every file must equal the checksums you already publish, or nothing is published.', dual('publish'))),
         h('p', {}, h('code', {}, '--checksums'), ' takes a URL (recorded as your outside source), ', h('code', {}, 'github:owner/repo@tag'), ' (GitHub’s release-asset digests) or a local file, comma-separated.')),
       sec('action', 'From a GitHub release workflow', h('p', {}, 'Use a wallet that holds only the channel’s circuit and a little OKB. Every publish is a public, dated record, so a misuse would be visible.'), codeBlock(YAML, 'yaml')),
       sec('faq', 'Questions',
@@ -94,7 +113,13 @@ export function makePages(kit) {
         faq('What does a match prove?', 'That the file is byte for byte the one this channel recorded, and at publish time, that it equalled the SHA-256 its publisher published. It does not prove the software is safe.'),
         faq('Where do the page and the files live?', 'The page and the release records are files in your channel’s DeWEB site, on X Layer. The files are stored on TapeRelay in 1 MiB blocks named by their SHA-256.'),
         faq('What if my own website is hijacked?', 'A swapped link on your site can still send visitors elsewhere. Link to your channel’s page, and tell users they can check any file they have on “Check a file”.'),
-        faq('What does it cost?', h('span', {}, 'Checking is free. A channel costs about 0.08 OKB once, then gas per release. ', link('/pricing', {}, 'Pricing'), '.')))), 'Docs · Unswappable');
+        faq('What does it cost?', h('span', {}, 'Checking is free. A channel costs about 0.08 OKB once, then gas per release. ', link('/pricing', {}, 'Pricing'), '.'))));
+    art.dataset.form = form.v;
+    function pick(v) {
+      form.v = v; art.dataset.form = v;
+      for (const t of tabs.querySelectorAll('.tab')) t.setAttribute('aria-selected', String(t.dataset.form === v));
+    }
+    return view(art, 'Docs · Unswappable');
   }
 
   function proofView() {
@@ -156,9 +181,9 @@ export function makePages(kit) {
         ])),
       sec('tiers', 'Trust tiers',
         h('div', { class: 'cards three' },
-          h('div', { class: 'card' }, h('h3', {}, 'Your browser'), h('p', {}, 'On tapekit.org in an ordinary browser, TapeKit’s worker checks this page’s own files against X Layer before it runs, and the page then runs every check above.')),
-          h('div', { class: 'card' }, h('h3', {}, 'TapeKit’s gateway'), h('p', {}, 'In-app browsers and some private windows get the gateway tier: the gateway checks the page’s files, not the browser. The page says so beside its checks.')),
-          h('div', { class: 'card' }, h('h3', {}, 'Your terminal'), h('p', {}, 'Trusts neither: the CLI reads the same records from X Layer through two operators.'), cmdLine(CMD.verify))),
+          h('div', { class: 'card' }, h('span', { class: 'f-ic' }, svg(ICON.browser)), h('h3', {}, 'Your browser'), h('p', {}, 'On tapekit.org in an ordinary browser, TapeKit’s worker checks this page’s own files against X Layer before it runs, and the page then runs every check above.')),
+          h('div', { class: 'card' }, h('span', { class: 'f-ic' }, svg(ICON.globe)), h('h3', {}, 'TapeKit’s gateway'), h('p', {}, 'In-app browsers and some private windows get the gateway tier: the gateway checks the page’s files, not the browser. The page says so beside its checks.')),
+          h('div', { class: 'card' }, h('span', { class: 'f-ic' }, svg(ICON.terminal)), h('h3', {}, 'Your terminal'), h('p', {}, 'Trusts neither: the CLI reads the same records from X Layer through two operators.'), cmdLine(CMD.verify))),
         gatewayNote()),
       sec('report', 'Report a problem', h('p', {}, 'Open an issue on GitHub. ', ext(ISSUES, {}, 'github.com/iamdflame/unswappable/issues', extSvg()), '.'))), 'Security and limits · Unswappable');
   }
@@ -190,16 +215,16 @@ export function makePages(kit) {
 
   /** the TapeOut pieces this is built on, with the contracts one click away */
   function builtOn({ landing = false } = {}) {
-    const item = (t, p) => h('div', { class: 'built-item' }, h('h3', {}, t), h('p', {}, p));
+    const item = (icon, t, p, short) => h('div', { class: 'built-item' }, h('span', { class: 'f-ic' }, svg(ICON[icon])), h('h3', {}, t), h('p', {}, landing ? short : p));
     const addr = (label, a) => h('li', {}, h('span', {}, label), ext(explorerAddress(a), {}, h('code', {}, a), extSvg()));
     return h('section', { class: `built${landing ? ' mv' : ' pg-sec'}`, id: 'built-on' },
-      h('p', { class: 'eyebrow' }, 'Built on TapeOut'),
-      h('h2', {}, 'Each channel is a TapeOut circuit with its own container on X Layer.'),
+      landing ? null : h('p', { class: 'eyebrow' }, 'Built on TapeOut'),
+      h('h2', {}, landing ? 'Built on TapeOut, on X Layer.' : 'Each channel is a TapeOut circuit with its own container on X Layer.'),
       h('div', { class: 'built-grid' },
-        item('Circuits and containers', 'A channel is a TapeOut circuit. Its ERC-6551 container holds the site, the release records and the history.'),
-        item('DeWEB', 'The download page and every record are files in the channel’s DeWEB site, read from X Layer.'),
-        item('TapeRelay', 'Files are stored as 1 MiB blocks named by their SHA-256, so any node can serve them and none can change them unseen.'),
-        item('TapeKit', 'TapeKit serves the page and its kernel does every chain read, with two RPC operators required to agree.')),
+        item('contract', 'Circuits and containers', 'A channel is a TapeOut circuit. Its ERC-6551 container holds the site, the release records and the history.', 'Each channel is a circuit with its own container.'),
+        item('globe', 'DeWEB', 'The download page and every record are files in the channel’s DeWEB site, read from X Layer.', 'The page and its records are files read from X Layer.'),
+        item('nodes', 'TapeRelay', 'Files are stored as 1 MiB blocks named by their SHA-256, so any node can serve them and none can change them unseen.', 'Files in blocks named by their SHA-256.'),
+        item('layers', 'TapeKit', 'TapeKit serves the page and its kernel does every chain read, with two RPC operators required to agree.', 'Serves the page; two RPC operators must agree.')),
       h('details', { class: 'more addrs' }, h('summary', {}, 'Contract addresses (X Layer, chain 196)'),
         h('ul', {}, addr('SiteRegistry (DeWEB)', SITE_REGISTRY), addr('Processor factory', PROCESSOR_FACTORY), addr('Container opener', CONTAINER_OPENER),
           addr('Channel 1419.2.265 container (Unswappable)', '0xc176ae19e9eca362d22ecc689f03e250a5ea54bf'), addr('Channel 1420.2.265 container (onchainos mirror)', '0x2aca931b13f3bcd8caf6c1cefe1047f040b8e2b0'))));
