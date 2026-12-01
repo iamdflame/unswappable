@@ -7,7 +7,11 @@ export class RpcError extends Error {
 
 let nextId = 1;
 
-export async function rpc(url, method, params = [], { fetchImpl = globalThis.fetch, timeoutMs = 20000, retries = 2 } = {}) {
+// Another endpoint of the SAME operator to try when one is down or rate-limited: OKX runs X Layer RPC on two domains.
+// A fallback never crosses operators, so comparing what OKX and dRPC say stays a comparison of two independent operators.
+export const SAME_OPERATOR_FALLBACKS = Object.freeze({ 'https://rpc.xlayer.tech': ['https://xlayerrpc.okx.com'] });
+
+async function rpcOnce(url, method, params, { fetchImpl, timeoutMs, retries }) {
   let last;
   for (let attempt = 0; attempt <= retries; attempt++) {
     const ctl = new AbortController();
@@ -27,10 +31,25 @@ export async function rpc(url, method, params = [], { fetchImpl = globalThis.fet
       last = e instanceof RpcError ? e : new RpcError(e?.name === 'AbortError' ? 'timed out' : String(e?.message || e), { url, method });
       // a JSON-RPC level error (revert, bad params) will not change on retry
       if (last.code !== undefined && typeof last.code === 'number' && last.code < 0) break;
-      if (attempt < retries) await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+      // public endpoints answer bursts with HTTP 429: back off longer for those, with jitter so several tabs don't retry in step
+      const base = last.code === 429 ? 1500 : 600;
+      if (attempt < retries) await new Promise((r) => setTimeout(r, base * 2 ** attempt + Math.random() * 400));
     } finally { clearTimeout(timer); }
   }
   throw last;
+}
+
+export async function rpc(url, method, params = [], { fetchImpl = globalThis.fetch, timeoutMs = 20000, retries = 3 } = {}) {
+  try {
+    return await rpcOnce(url, method, params, { fetchImpl, timeoutMs, retries });
+  } catch (e) {
+    const alts = SAME_OPERATOR_FALLBACKS[url] || [];
+    if (!alts.length || (typeof e.code === 'number' && e.code < 0)) throw e;
+    for (const alt of alts) {
+      try { return await rpcOnce(alt, method, params, { fetchImpl, timeoutMs, retries: 1 }); } catch {}
+    }
+    throw e;
+  }
 }
 
 export const toHex = (n) => '0x' + BigInt(n).toString(16);

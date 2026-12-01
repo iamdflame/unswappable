@@ -11,7 +11,7 @@ import { decodeResult, encodeCall } from '@taperelay/client/vendor/tapekit-kerne
 import { selectorOf, sha256Hex } from '@taperelay/client/src/core.mjs';
 import { loadEnv, saveEnv, normalizeKey, keyVarFor, taperelayKeyFor } from './env.mjs';
 import { walletChain } from './wallet.mjs';
-import { publishViewer } from './publish.mjs';
+import { publishViewer, viewerBuilt } from './publish.mjs';
 import { makeIndex, encodeJson } from '../shared/release.mjs';
 import { SITE_REGISTRY, PROCESSOR_FACTORY, CONTAINER_OPENER, DOMAIN_BINDING, DISCOVERY_PATH, INDEX_PATH, gatewayUrl, explorerTx } from '../shared/config.mjs';
 import { pass, fail, info, head, short } from './out.mjs';
@@ -100,7 +100,8 @@ export async function createChannel(opt) {
     await writeSiteFile({ chain: w, registry: SITE_REGISTRY, container, path: INDEX_PATH, contentType: 'application/json', bytes: encodeJson(index) });
     pass(`empty release index written to ${INDEX_PATH}`);
   }
-  if (!opt['no-viewer']) await publishViewer(w, container);
+  if (!opt['no-viewer'] && (await viewerBuilt())) await publishViewer(w, container);
+  else if (!opt['no-viewer']) info('release page: not written, because this copy has no built viewer (run `npm run build:site`, then `unswappable deploy-viewer --channel <your channel>`)');
   for (const t of w.sent) info(`${short(t.hash, 10)} block ${t.block} ${explorerTx(t.hash)}`);
   pass(`channel ${channel} is ready: ${gatewayUrl(channel)} (spent this run ${w.fmt(w.spent())})`);
   return 0;

@@ -16,6 +16,11 @@ export const CONTAINER_OPENER = '0x536adD8F30f03b69f6fbF29d425A816A0dC50106';
 // TapeKit serves a container's site only while DomainBinding says it is paid for (isContainerLive); the monthly fee is read on chain
 export const DOMAIN_BINDING = '0x68809Fd2fb343aA57D0aeB7f33Defe477c9666f9';
 
+// The product's own channel (its landing page lives in this container's DeWEB site); every other channel's page opens on a
+// neutral channel screen instead (see publish.mjs viewerFiles)
+export const PRODUCT_CHANNEL = '1419.2.265';
+export const PRODUCT_CONTAINER = '0xc176ae19e9eca362d22ecc689f03e250a5ea54bf';
+
 export const SCHEMA = 'unswappable/1';
 export const INDEX_PATH = 'releases/index.json';
 export const DISCOVERY_PATH = '.well-known/taperelay.json';

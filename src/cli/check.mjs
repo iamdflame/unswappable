@@ -1,6 +1,6 @@
 // `unswappable check <file> <channel>`: is this file, byte for byte, one the channel released? Hashes the local file and
 // looks for that SHA-256 in every release record, each read from X Layer and checked against its on-chain hash.
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { makeKernel, openChannel, readIndex, readRelease } from '../shared/channel.mjs';
 import { sha256HexOf } from '../shared/download.mjs';
@@ -8,6 +8,9 @@ import { explorerTx } from '../shared/config.mjs';
 import { pass, fail, info, short, mb } from './out.mjs';
 
 export async function check(path, channel) {
+  const st = await stat(path).catch(() => null);
+  if (!st) { fail(`no such file: ${path}`); return 1; }
+  if (st.isDirectory()) { fail(`${path} is a folder; check takes one file`); return 1; }
   const bytes = new Uint8Array(await readFile(path));
   const sha = sha256HexOf(bytes);
   info(`${basename(path)}: ${mb(bytes.length)}, SHA-256 ${sha}`);

@@ -13,7 +13,7 @@ const HELP = `unswappable <command>
           [--checksums <url | file | github:owner/repo@tag>[,...]] [--checksums-url url] [--no-viewer] [--dry-run]
                                                  publish a release (needs .env; --dry-run needs nothing)
   create-channel --name "Name" [--about text] [--homepage url] [--mirror-of "Project"] [--another] [--resume <channel>]
-                                                 open a new channel on X Layer (needs .env and about 0.082 OKB)
+                                                 open a new channel on X Layer (needs .env and about 0.085 OKB)
   set-index --channel <channel> [--name ..] [--about ..] [--featured "1420.2.265=Name;..."]
                                                  update the channel's metadata; releases are kept as they are
   deploy-viewer --channel <channel> [--dry-run]  write the built release page (site/dist) into the channel's DeWEB site
@@ -25,8 +25,12 @@ const [cmd, ...rest] = pos;
 // The exit code is set, never forced with process.exit(): on Windows, exiting while fetch's sockets are still closing
 // trips a libuv assertion (UV_HANDLE_CLOSING) and the process dies with 0xC0000409. Idle sockets close by themselves.
 let code = 0;
+// a flag given with nothing after it parses as `true` (or '' for `--flag=`): name the mistake instead of guessing
+const valued = ['version', 'channel', 'file', 'bad-node', 'name', 'checksums', 'checksums-url', 'source', 'title', 'notes'];
+const missing = valued.filter((k) => k in opt && (opt[k] === true || String(opt[k]).trim() === ''));
 try {
-  if (cmd === 'verify' && rest[0]) code = await (await import('../src/cli/verify.mjs')).verify(rest[0], { version: opt.version || null, download: !!opt.download });
+  if (missing.length) { fail(`--${missing[0]} needs a value${missing[0] === 'version' ? ', such as v1.2.3' : missing[0] === 'channel' ? ', such as 12.2.265' : ''}`); code = 2; }
+  else if (cmd === 'verify' && rest[0]) code = await (await import('../src/cli/verify.mjs')).verify(rest[0], { version: opt.version || null, download: !!opt.download });
   else if (cmd === 'site' && rest[0]) code = await (await import('../src/cli/verify.mjs')).site(rest[0], rest.slice(1));
   else if (cmd === 'check' && rest[1]) code = await (await import('../src/cli/check.mjs')).check(rest[0], rest[1]);
   else if (cmd === 'tamper-demo' && rest[0]) code = await (await import('../src/cli/tamper.mjs')).tamperDemo(rest[0], opt);

@@ -14,7 +14,7 @@ export async function deployViewer(opt) {
   if (!channel) { fail('--channel is required'); return 1; }
   const ch = await openChannel(makeKernel(), channel);
   if (opt['dry-run']) {
-    const files = await viewerFilesForPlan();
+    const files = await viewerFilesForPlan({ container: ch.container });
     const plan = await planSitePublish({ chain: publicChain(), registry: SITE_REGISTRY, container: ch.container, files, fallback: 'index.html' });
     for (const f of plan.files) info(`${f.path}: ${f.size} B, ${f.txs ? `${f.txs} tx (${f.reason})` : 'already on chain'}`);
     pass(`dry run: ${plan.txs} transaction(s), ${plan.bytes} bytes to write; nothing sent`);

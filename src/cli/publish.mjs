@@ -14,7 +14,7 @@ import { loadEnv, normalizeKey, taperelayKeyFor, keyVarFor } from './env.mjs';
 import { walletChain, publicChain } from './wallet.mjs';
 import { makeKernel, openChannel, readIndex, readRelease, channelServers } from '../shared/channel.mjs';
 import { makeRelease, makeIndex, encodeJson, releasePath, VERSION_RE } from '../shared/release.mjs';
-import { SITE_REGISTRY, INDEX_PATH, gatewayUrl, explorerTx } from '../shared/config.mjs';
+import { SITE_REGISTRY, INDEX_PATH, gatewayUrl, explorerTx, PRODUCT_CONTAINER } from '../shared/config.mjs';
 import { DEFAULT_SERVERS } from './create.mjs';
 import { pass, fail, info, head, short, mb } from './out.mjs';
 
@@ -54,17 +54,23 @@ export async function publisherChecksums(src, { sourceUrl = null } = {}) {
   const gh = /^github:([\w.-]+)\/([\w.-]+)@(.+)$/.exec(src);
   if (gh) {
     const url = `https://api.github.com/repos/${gh[1]}/${gh[2]}/releases/tags/${encodeURIComponent(gh[3])}`;
-    const r = await fetch(url, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'unswappable-cli' } });
+    const r = await getUrl(url, { accept: 'application/vnd.github+json', 'user-agent': 'unswappable-cli' });
     if (!r.ok) throw new Error(`GitHub release ${gh[1]}/${gh[2]}@${gh[3]}: HTTP ${r.status}`);
     const rel = await r.json();
     // the release page shows each asset's sha256 digest, so it is the source a reader can open
     for (const a of rel.assets || []) { const m = /^sha256:([0-9a-f]{64})$/.exec(a.digest || ''); if (m) map.set(a.name, { value: m[1], source: rel.html_url }); }
     return { map, source: rel.html_url };
   }
-  const r = await fetch(src, { headers: { 'user-agent': 'unswappable-cli' } });
+  const r = await getUrl(src, { 'user-agent': 'unswappable-cli' });
   if (!r.ok) throw new Error(`checksums ${src}: HTTP ${r.status}`);
   parseSums(await r.text(), map, src);
   return { map, source: src };
+}
+
+/** fetch with a plain error when the network itself fails (Node says only "fetch failed") */
+async function getUrl(url, headers) {
+  try { return await fetch(url, { headers }); }
+  catch (e) { throw new Error(`couldn't reach ${new URL(url).host} to download ${url} (${e?.cause?.code || e?.cause?.message || e?.message || 'network error'})`); }
 }
 
 function parseSums(text, map, source) {
@@ -92,9 +98,19 @@ const SITE_TYPES = {
   '.woff2': 'font/woff2', '.json': 'application/json', '.txt': 'text/plain', '.webmanifest': 'application/manifest+json',
 };
 
-/** Every file in site/dist (recursively) with a known web type, as { path (relative, forward slashes), contentType, bytes } */
-async function viewerFiles() {
-  try { await stat(VIEWER_DIR); } catch { throw new Error('the viewer is not built: run `npm run build:site` first'); }
+/** Is there a built viewer in this copy? (site/dist is a build output: a fresh clone has none until `npm run build:site`) */
+export async function viewerBuilt() {
+  try { return (await stat(join(VIEWER_DIR, 'index.html'))).isFile(); } catch { return false; }
+}
+
+/**
+ * Every file in site/dist (recursively) with a known web type, as { path (relative, forward slashes), contentType, bytes }.
+ * The build writes two first screens: index.html (the product landing) and index.channel.html (a neutral "checking this
+ * channel" screen). Every channel but the product's own gets the second one as its index.html, so a publisher's page
+ * never opens on the product's landing.
+ */
+async function viewerFiles({ container = null } = {}) {
+  if (!(await viewerBuilt())) throw new Error('the viewer is not built: run `npm run build:site` first');
   const files = [];
   const walk = async (dir, rel) => {
     for (const name of (await readdir(dir)).sort()) {
@@ -106,14 +122,20 @@ async function viewerFiles() {
     }
   };
   await walk(VIEWER_DIR, '');
-  if (!files.some((f) => f.path === 'index.html')) throw new Error('site/dist has no index.html');
-  return files;
+  const channelIndex = files.find((f) => f.path === 'index.channel.html');
+  const out = files.filter((f) => f.path !== 'index.channel.html');
+  if (channelIndex && container && container.toLowerCase() !== PRODUCT_CONTAINER) {
+    const i = out.findIndex((f) => f.path === 'index.html');
+    out[i] = { ...out[i], bytes: channelIndex.bytes };
+  }
+  if (!out.some((f) => f.path === 'index.html')) throw new Error('site/dist has no index.html');
+  return out;
 }
 export const viewerFilesForPlan = viewerFiles;
 
 /** Publish (or bring up to date) the release-page viewer in a channel's site; returns the number of transactions sent */
 export async function publishViewer(w, container) {
-  const files = await viewerFiles();
+  const files = await viewerFiles({ container });
   let total = 0;
   // TapeRelay's writer reads each file back after writing it; an RPC node one block behind can answer with the old state.
   // The plan is resumable (files already on chain cost nothing), so re-plan and continue a few times before giving up.
@@ -134,13 +156,22 @@ export async function publishViewer(w, container) {
 }
 
 export async function publish(dir, opt) {
-  const version = String(opt.version || '');
-  if (!VERSION_RE.test(version)) { fail('--version is required (letters, digits and . _ + -)'); return 1; }
+  // a flag given without a value parses as `true`; never let that become a release named "true"
+  const str = (v) => (typeof v === 'string' ? v.trim() : '');
+  const version = str(opt.version);
+  if (!VERSION_RE.test(version)) { fail(`--version needs a value such as v1.2.3 (letters, digits and . _ + -)${opt.version === true ? '; it was given with nothing after it' : ''}`); return 1; }
+  if (opt.channel !== undefined && !str(opt.channel)) { fail('--channel needs a channel name such as 12.2.265'); return 1; }
   const dry = !!opt['dry-run'];
   const env = loadEnv();
-  const channel = String(opt.channel || env.channel || '');
+  const channel = str(opt.channel) || String(env.channel || '');
+  const st = await stat(resolve(dir)).catch(() => null);
+  if (!st) { fail(`no such folder: ${dir}`); return 1; }
+  if (!st.isDirectory()) { fail(`${dir} is a file; publish takes the folder that holds the release files`); return 1; }
   const files = await listFiles(resolve(dir));
   if (!files.length) { fail(`no files in ${dir}`); return 1; }
+  const empty = [];
+  for (const f of files) if ((await stat(f.path)).size === 0) empty.push(f.name);
+  if (empty.length) { fail(`${empty.join(', ')}: empty (0 bytes); there is nothing to publish in ${empty.length === 1 ? 'it' : 'them'}`); return 1; }
   head(`${dry ? 'Dry run: ' : ''}publish ${version} from ${dir} to ${channel || '(no channel yet)'}`);
 
   // 1. plan every file (hashing happens here, locally)
@@ -213,8 +244,10 @@ export async function publish(dir, opt) {
   info(`TapeRelay storage: ${mb(planned.reduce((a, p) => a + p.size, 0))} on ${servers.length} nodes (free during TapeRelay's test period: 5 GiB per circuit per node)`);
   // After the release is recorded, the channel's page is brought up to date with this CLI's built viewer (files already on
   // chain cost nothing). The plan counts those writes too, so the estimate is the whole publish; --no-viewer skips them.
-  if (ch && !opt['no-viewer']) {
-    const vplan = await planSitePublish({ chain: publicChain(), registry: SITE_REGISTRY, container: ch.container, files: await viewerFiles(), fallback: 'index.html' });
+  const withViewer = !opt['no-viewer'] && (await viewerBuilt());
+  if (ch && !opt['no-viewer'] && !withViewer) info('Channel page: not part of this publish, because this copy has no built viewer (run `npm run build:site` first to include the page update)');
+  if (ch && withViewer) {
+    const vplan = await planSitePublish({ chain: publicChain(), registry: SITE_REGISTRY, container: ch.container, files: await viewerFiles({ container: ch.container }), fallback: 'index.html' });
     const changed = vplan.files.filter((f) => f.txs);
     const vgas = changed.reduce((a, f) => a + writeGas(f.size), 0n) + (vplan.fallback?.txs ? writeGas((changed.find((f) => f.path === 'index.html') || vplan.files.find((f) => f.path === 'index.html'))?.size || 0) : 0n);
     if (vplan.txs) info(`Channel page update (this CLI's release-page viewer): ${changed.map((f) => `${f.path} (${f.txs} tx)`).join(', ')}${vplan.fallback?.txs ? ', fallback index.html' : ''}: ${vplan.txs} transaction(s), about ${Number(vgas * gasPrice) / 1e18} OKB (skip with --no-viewer)`);
@@ -252,7 +285,7 @@ export async function publish(dir, opt) {
   const nextIndex = makeIndex({ ...index, releases: [...index.releases, entry], updatedAt: Math.floor(Date.now() / 1000) });
   await writeSiteFile({ chain: w, registry: SITE_REGISTRY, container, path: INDEX_PATH, contentType: 'application/json', bytes: encodeJson(nextIndex) });
   pass(`${INDEX_PATH} updated (${nextIndex.releases.length} release(s))`);
-  if (!opt['no-viewer']) await publishViewer(w, container);
+  if (withViewer) await publishViewer(w, container);
   pass(`published ${version}: ${gatewayUrl(channel)}r/${encodeURIComponent(version)} (spent ${w.fmt(w.spent())})`);
   const { verify } = await import('./verify.mjs');
   return verify(channel, { version });
