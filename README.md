@@ -1,6 +1,6 @@
 # Unswappable
 
-**Software releases nobody can swap.** A publisher's download page and files live on TapeOut: the page on DeWEB (on X Layer), the files on TapeRelay. Each release is recorded on X Layer by the publisher's own circuit, and every visitor's browser checks each block, then the whole file, against that record before saving. No wallet needed.
+**Unswappable is a download page for software releases that nobody can swap.** The page and its release records live on TapeOut's DeWEB, on X Layer, and the files live on TapeRelay. Each release is recorded on X Layer by the publisher's own circuit, and every visitor's browser checks each block, then the whole file, against that record before saving. No wallet needed.
 
 > Official download pages get swapped. JDownloader's links were repointed in May 2026 ("only the targets of the download links published here pointed to the wrong files"). EmEditor's site served a trojanized installer only to public visitors while its administrators saw the real one (Microsoft, December 2025: "split-view evasion"). Code signing and audits protect the code; nothing protects the page that hands it out.
 
@@ -48,7 +48,7 @@ node bin/unswappable.mjs publish ./dist --channel 1420.2.265 --version v1.2.3 --
 
 # 2. Your own channel. .env holds DEPLOYER_PRIVATE_KEY=0x… (a wallet with ~0.09 OKB on X Layer)
 node bin/unswappable.mjs create-channel --name "My Tool"     # 0.0813 OKB once: circuit + container, read on chain
-node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums https://example.org/my-tool/v1.2.3/SHA256SUMS
+node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums github:you/my-tool@v1.2.3
 ```
 
 `--checksums` takes your published checksums, and every file must match them or nothing is published. It accepts any of these, comma-separated:
