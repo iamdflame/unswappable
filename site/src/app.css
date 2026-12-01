@@ -1026,6 +1026,8 @@ body { font-size: 17.5px; }
 /* the chooser: two rows of equal width, then the big button */
 .dl-main .choose { display: grid; gap: 8px; width: min(100%, 440px); }
 .dl-main .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; }
+/* the build row can hold many builds (Linux has gnu and musl for several CPUs): equal cells that wrap instead of crowding */
+.dl-main .seg.chips { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
 .dl-main .seg[hidden] { display: none; }
 .seg button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 10px; }
 .seg button .ic { width: 16px; height: 16px; }

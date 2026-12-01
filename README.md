@@ -65,6 +65,8 @@ node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums github:you/
 - `github:owner/repo@tag`, GitHub's release-asset digests;
 - a local file. This is only a consistency check, recorded as an outside source only with `--checksums-url <where it is published>`.
 
+`publish` and `create-channel` also bring your channel's page up to date with the release-page viewer, and the dry run counts those writes in its estimate. The installed CLI ships the viewer built. In a clone, run `npm run build:site` once first; without it, the release is still published and recorded, and the command says the page update was left out.
+
 ### From a GitHub release workflow
 
 ```yaml
