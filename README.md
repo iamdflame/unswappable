@@ -31,6 +31,15 @@ flowchart LR
 
 ## Try it
 
+Install the CLI from its own release (shipped through Unswappable: [v0.1.0 on the product's channel](https://1419-2-265.tapekit.org/#/r/v0.1.0)):
+
+```bash
+npm i -g https://github.com/iamdflame/unswappable/releases/download/v0.1.0/unswappable-0.1.0.tgz
+unswappable verify 1420.2.265
+```
+
+Or from a clone:
+
 ```bash
 git clone https://github.com/iamdflame/unswappable && cd unswappable && npm install
 node bin/unswappable.mjs verify 1420.2.265              # every check above, from X Layer
