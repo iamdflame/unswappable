@@ -76,6 +76,7 @@ code { font-family: var(--font-mono); font-size: 15px; }
 .nav a:hover { color: var(--ink); background: oklch(0.17 0.01 60 / .045); }
 .nav a[aria-current="page"] { color: var(--ink); }
 .menu { display: none; }
+.menu summary svg { width: 24px; height: 24px; }
 
 /* ---------- 正: the five checks, one stroke each ---------- */
 .zheng { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 22px; align-items: start; }
@@ -936,7 +937,7 @@ body { font-size: 17.5px; }
 .win { margin: 0; border-radius: 12px; overflow: hidden; background: var(--card); box-shadow: 0 0 0 1px oklch(0.3 0.05 258 / .14), 0 2px 4px oklch(0.3 0.05 258 / .08), 0 30px 60px -30px oklch(0.3 0.08 258 / .45); }
 .win-bar, .fr-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 40px; padding: 0 14px; border-bottom: 1px solid var(--rule); background: var(--paper-2); }
 .win-title { justify-self: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-size: 15px; font-weight: 800; }
-.win-shot { display: block; width: 100%; height: auto; aspect-ratio: 1160 / 760; background: var(--card); }
+.win-shot { display: block; width: 100%; max-width: 100%; height: auto; aspect-ratio: 1160 / 760; background: var(--card); }
 .win-cap { display: inline-block; margin-top: 14px; color: var(--accent); font-size: 17px; font-weight: 800; text-decoration: none; }
 .win-cap:hover { text-decoration: underline; }
 .hero-live { align-items: center; }

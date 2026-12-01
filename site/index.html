@@ -20,8 +20,11 @@
 <link rel="preload" href="/alegreya-sans-500.woff2" as="font" type="font/woff2" crossorigin>
 <!-- The first screen must read right even if app.css or app.js arrives late (TapeKit's loader reads each file from X Layer,
      and one examiner saw both stall): the icons get the sizes app.css gives them, so nothing is drawn window-wide, and a
-     click on "Watch" before app.js runs shows what is happening and offers the channel's own release page. -->
-<style>img,svg{max-width:100%;height:auto}body{margin:0;background:#f7f6f2;color:#1d1a17;font-family:"Alegreya Sans","Segoe UI",system-ui,sans-serif}.brand{display:inline-flex;align-items:center;gap:11px;color:#1d1a17;text-decoration:none}.brand .mark{width:34px;height:34px;flex:none}.brand .word{font-weight:800;font-size:23px}.ext{width:.62em;height:.62em}.tip{width:12px;height:19px}.chev{width:15px;height:15px}.menu summary svg{width:24px;height:24px}.cta .btn{display:inline-block;margin:0 14px 10px 0}.watch-early{display:none}.watch-early:target{display:block}</style>
+     click on "Watch" before app.js runs shows what is happening and offers the channel's own release page.
+     Every rule but the last two is inside :where(), so it has no specificity and app.css overrides it wherever both set a
+     property; each property here is one app.css also sets. Once app.css has loaded, this block changes nothing
+     (scratch/critical-css-diff.mjs compares every element's computed style with and without it). -->
+<style>:where(.win-shot){max-width:100%;height:auto}:where(body){margin:0;background:#f7f6f2;color:#1d1a17;font-family:"Alegreya Sans","Segoe UI",system-ui,sans-serif}:where(.brand){display:inline-flex;align-items:center;gap:11px;color:#1d1a17;text-decoration:none}:where(.brand .mark){width:34px;height:34px;flex:none}:where(.brand .word){font-weight:800;font-size:23px}:where(.ext){width:.62em;height:.62em}:where(.tip){width:12px;height:19px}:where(.chev){width:15px;height:15px}:where(.menu summary svg){width:24px;height:24px}:where(.hero-live .cta){display:flex;flex-wrap:wrap;gap:12px}.watch-early{display:none}.watch-early:target{display:block}</style>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
