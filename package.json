@@ -24,5 +24,17 @@
   "devDependencies": {
     "esbuild": "0.25.10",
     "playwright": "1.65.1"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "site/dist/",
+    "README.md",
+    "LICENSE",
+    "action.yml"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iamdflame/unswappable.git"
   }
 }
