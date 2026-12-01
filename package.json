@@ -1,0 +1,28 @@
+{
+  "name": "unswappable",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Software releases nobody can swap: a publisher's download page and files live on TapeOut (DeWEB + TapeRelay), each release is recorded on X Layer, and every visitor's browser checks the bytes before saving.",
+  "license": "MIT",
+  "bin": {
+    "unswappable": "bin/unswappable.mjs"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "verify": "node bin/unswappable.mjs verify",
+    "tamper-demo": "node bin/unswappable.mjs tamper-demo",
+    "build:site": "node site/build.mjs",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "@taperelay/client": "0.1.0-test.132",
+    "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10",
+    "playwright": "1.65.1"
+  }
+}

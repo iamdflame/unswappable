@@ -1,0 +1,204 @@
+// `unswappable publish <dir> --version v`: publish a release to the channel named in .env.
+//   1. every file in <dir> is planned as a public TapeRelay file with its whole-file SHA-256 in the manifest;
+//   2. with --checksums, each file must equal the SHA-256 its publisher published, or nothing is published;
+//   3. files are uploaded to the channel's TapeRelay nodes (stored once 2 of 3 have them);
+//   4. releases/<version>.json is written to the channel's DeWEB site on X Layer (its transaction is the release record);
+//   5. releases/index.json is rewritten with the new entry (and that transaction's hash and block);
+//   6. the viewer is published if the site lacks it or it changed; then the channel is verified from X Layer.
+// --dry-run needs no key and sends nothing: it prints the plan and the estimated cost.
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { join, extname, resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createClient, planPublicFile, uploadToServers, developerKeyAuth, describeDeveloperKey, writeSiteFile, planSitePublish, executeSitePublish, fileInfo } from '@taperelay/client';
+import { loadEnv, normalizeKey, taperelayKeyFor, keyVarFor } from './env.mjs';
+import { walletChain, publicChain } from './wallet.mjs';
+import { makeKernel, openChannel, readIndex, readRelease, channelServers } from '../shared/channel.mjs';
+import { makeRelease, makeIndex, encodeJson, releasePath, VERSION_RE } from '../shared/release.mjs';
+import { SITE_REGISTRY, INDEX_PATH, gatewayUrl, explorerTx } from '../shared/config.mjs';
+import { DEFAULT_SERVERS } from './create.mjs';
+import { pass, fail, info, head, short, mb } from './out.mjs';
+
+const TYPES = {
+  '.exe': 'application/vnd.microsoft.portable-executable', '.msi': 'application/x-msi', '.zip': 'application/zip',
+  '.gz': 'application/gzip', '.tgz': 'application/gzip', '.bz2': 'application/x-bzip2', '.xz': 'application/x-xz', '.7z': 'application/x-7z-compressed',
+  '.dmg': 'application/x-apple-diskimage', '.pkg': 'application/octet-stream', '.deb': 'application/vnd.debian.binary-package',
+  '.rpm': 'application/x-rpm', '.apk': 'application/vnd.android.package-archive', '.appimage': 'application/octet-stream',
+  '.txt': 'text/plain', '.asc': 'text/plain', '.sig': 'application/pgp-signature', '.json': 'application/json', '.iso': 'application/x-iso9660-image',
+};
+const contentTypeFor = (name) => TYPES[extname(name).toLowerCase()] || 'application/octet-stream';
+const VIEWER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../site/dist');
+const CHUNK_GAS_ESTIMATE = 16_000_000n;   // replaced by a measured figure once a real publish has run (see README, "Costs")
+
+/** Publisher checksums: a sha256sum/BSD-style text file at a URL, or github:<owner>/<repo>@<tag> (GitHub's release-asset digests) */
+export async function publisherChecksums(src) {
+  const map = new Map();
+  const gh = /^github:([\w.-]+)\/([\w.-]+)@(.+)$/.exec(src);
+  if (gh) {
+    const url = `https://api.github.com/repos/${gh[1]}/${gh[2]}/releases/tags/${encodeURIComponent(gh[3])}`;
+    const r = await fetch(url, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'unswappable-cli' } });
+    if (!r.ok) throw new Error(`GitHub release ${gh[1]}/${gh[2]}@${gh[3]}: HTTP ${r.status}`);
+    const rel = await r.json();
+    // the release page shows each asset's sha256 digest, so it is the source a reader can open
+    for (const a of rel.assets || []) { const m = /^sha256:([0-9a-f]{64})$/.exec(a.digest || ''); if (m) map.set(a.name, { value: m[1], source: rel.html_url }); }
+    return { map, source: rel.html_url };
+  }
+  const r = await fetch(src, { headers: { 'user-agent': 'unswappable-cli' } });
+  if (!r.ok) throw new Error(`checksums ${src}: HTTP ${r.status}`);
+  const text = await r.text();
+  for (const line of text.split(/\r?\n/)) {
+    let m = /^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$/.exec(line);
+    if (m) { map.set(m[2].replace(/^\.\//, ''), { value: m[1].toLowerCase(), source: src }); continue; }
+    m = /^SHA256 \((.+)\) = ([0-9a-fA-F]{64})\s*$/.exec(line);
+    if (m) map.set(m[1], { value: m[2].toLowerCase(), source: src });
+  }
+  return { map, source: src };
+}
+
+async function listFiles(dir) {
+  const out = [];
+  for (const name of (await readdir(dir)).sort()) {
+    if (name.startsWith('.')) continue;
+    const p = join(dir, name);
+    if ((await stat(p)).isFile()) out.push({ name, path: p });
+  }
+  return out;
+}
+
+const SITE_TYPES = {
+  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2', '.json': 'application/json', '.txt': 'text/plain', '.webmanifest': 'application/manifest+json',
+};
+
+/** Every file in site/dist (recursively) with a known web type, as { path (relative, forward slashes), contentType, bytes } */
+async function viewerFiles() {
+  try { await stat(VIEWER_DIR); } catch { throw new Error('the viewer is not built: run `npm run build:site` first'); }
+  const files = [];
+  const walk = async (dir, rel) => {
+    for (const name of (await readdir(dir)).sort()) {
+      if (name.startsWith('.')) continue;
+      const abs = join(dir, name), path = rel ? `${rel}/${name}` : name;
+      if ((await stat(abs)).isDirectory()) { await walk(abs, path); continue; }
+      const ct = SITE_TYPES[extname(name).toLowerCase()];
+      if (ct) files.push({ path, contentType: ct, bytes: new Uint8Array(await readFile(abs)) });
+    }
+  };
+  await walk(VIEWER_DIR, '');
+  if (!files.some((f) => f.path === 'index.html')) throw new Error('site/dist has no index.html');
+  return files;
+}
+export const viewerFilesForPlan = viewerFiles;
+
+/** Publish (or bring up to date) the release-page viewer in a channel's site; returns the number of transactions sent */
+export async function publishViewer(w, container) {
+  const files = await viewerFiles();
+  const plan = await planSitePublish({ chain: w, registry: SITE_REGISTRY, container, files, fallback: 'index.html' });
+  if (!plan.txs) { pass('viewer already up to date on chain'); return 0; }
+  info(`publishing the viewer: ${plan.files.filter((f) => f.txs).map((f) => `${f.path} (${f.txs} tx)`).join(', ')}${plan.fallback.txs ? ', fallback index.html' : ''}`);
+  const { sent } = await executeSitePublish({ chain: w, plan, files });
+  pass(`viewer published (${sent} transaction(s))`);
+  return sent;
+}
+
+export async function publish(dir, opt) {
+  const version = String(opt.version || '');
+  if (!VERSION_RE.test(version)) { fail('--version is required (letters, digits and . _ + -)'); return 1; }
+  const dry = !!opt['dry-run'];
+  const env = loadEnv();
+  const channel = String(opt.channel || env.channel || '');
+  const files = await listFiles(resolve(dir));
+  if (!files.length) { fail(`no files in ${dir}`); return 1; }
+  head(`${dry ? 'Dry run: ' : ''}publish ${version} from ${dir} to ${channel || '(no channel yet)'}`);
+
+  // 1. plan every file (hashing happens here, locally)
+  const planned = [];
+  for (const f of files) {
+    const bytes = new Uint8Array(await readFile(f.path));
+    const contentType = contentTypeFor(f.name);
+    const plan = await planPublicFile(bytes, { name: f.name, contentType, wholeSha256: true, withManifest: true });
+    planned.push({ ...f, bytes, contentType, plan, size: bytes.length, sha256: plan.manifest.sha256, manifest: plan.manifestObject.sha256, blocks: plan.chunkHashes.length });
+    info(`${f.name}: ${mb(bytes.length)}, ${plan.chunkHashes.length} block(s), SHA-256 ${plan.manifest.sha256}`);
+  }
+
+  // 2. the publisher's own checksums (the outside check). --checksums takes one or more sources, comma-separated:
+  //    a sha256sum-style file URL and/or github:<owner>/<repo>@<tag>. Every file must be listed by at least one source,
+  //    every source that lists a file must agree with it, and the publisher's own file is preferred as the recorded source.
+  if (opt.checksums) {
+    const sources = [];
+    for (const src of String(opt.checksums).split(',').map((s) => s.trim()).filter(Boolean)) sources.push({ src, ...(await publisherChecksums(src)) });
+    sources.sort((a, b) => (a.src.startsWith('github:') ? 1 : 0) - (b.src.startsWith('github:') ? 1 : 0));
+    for (const p of planned) {
+      const listed = sources.map((s) => ({ s, want: s.map.get(p.name) })).filter((x) => x.want);
+      if (!listed.length) { fail(`${p.name}: no publisher checksum source lists this file (${sources.map((s) => s.src).join(', ')})`); return 1; }
+      const wrong = listed.find((x) => x.want.value !== p.sha256);
+      if (wrong) { fail(`${p.name}: SHA-256 differs from ${wrong.s.source} (${wrong.want.value}); nothing was published`); return 1; }
+      const first = listed[0].want;
+      p.publisherSha256 = { value: first.value, source: first.source, checkedAt: Math.floor(Date.now() / 1000) };
+      pass(`${p.name}: equals the SHA-256 its publisher published (${listed.map((x) => (x.s.src.startsWith('github:') ? 'GitHub release digest' : x.s.source)).join(' and ')})`);
+    }
+  }
+
+  // 3. the channel as it is now
+  const kernel = makeKernel();
+  let ch = null, index = null, servers = DEFAULT_SERVERS, prev = null;
+  if (channel) {
+    ch = await openChannel(kernel, channel);
+    ({ index } = await readIndex(kernel, ch));
+    if (index.releases.some((r) => r.version === version)) { fail(`${version} is already published in this channel; releases are never rewritten`); return 1; }
+    const listed = await channelServers(kernel, ch);
+    if (listed.length) servers = listed;
+    const last = [...index.releases].sort((a, b) => b.block - a.block)[0];
+    if (last) prev = { version: last.version, sha256: last.sha256 };
+  }
+  info(`TapeRelay nodes: ${servers.join(', ')} (stored once 2 have every object)`);
+
+  const notes = opt.notes ? await readFile(resolve(String(opt.notes)), 'utf8') : '';
+  const source = opt.source ? { url: String(opt.source), checksums: opt.checksums && !String(opt.checksums).startsWith('github:') ? String(opt.checksums) : null, publisher: opt.publisher ? String(opt.publisher) : null } : null;
+  const now = Math.floor(Date.now() / 1000);
+  const draft = makeRelease({
+    channel: channel || '0.2.265', version, title: opt.title ? String(opt.title) : `${index?.name ? index.name + ' ' : ''}${version}`, notes, publishedAt: now, prev, source,
+    files: planned.map((p) => ({ name: p.name, size: p.size, sha256: p.sha256, contentType: p.contentType, manifest: p.manifest, servers, publisherSha256: p.publisherSha256 ?? null })),
+  });
+  const releaseBytes = encodeJson(draft);
+  const siteChunks = Math.ceil(releaseBytes.length / 24000) + Math.ceil((JSON.stringify(index ?? {}).length + 600) / 24000);
+  const { pub } = publicChain();
+  const gasPrice = await pub.getGasPrice();
+  const est = BigInt(siteChunks) * CHUNK_GAS_ESTIMATE * gasPrice;
+  info(`X Layer writes: ${releasePath(version)} (${releaseBytes.length} B) and ${INDEX_PATH}: ${siteChunks} transaction(s), about ${Number(est) / 1e18} OKB at ${Number(gasPrice) / 1e9} gwei (estimate)`);
+  info(`TapeRelay storage: ${mb(planned.reduce((a, p) => a + p.size, 0))} on ${servers.length} nodes (free during TapeRelay's test period: 5 GiB per circuit per node)`);
+  if (dry) { pass('dry run complete: nothing was sent'); return 0; }
+
+  // 4. real publish
+  const pk = normalizeKey(env.privateKey);
+  const trKey = taperelayKeyFor(channel);
+  if (!pk || !trKey || !channel) { fail(`publishing needs DEPLOYER_PRIVATE_KEY, ${keyVarFor(channel || '<channel>')} (or TAPERELAY_KEY) and a channel (--channel or CHANNEL) in .env; run create-channel first`); return 1; }
+  const desc = describeDeveloperKey(trKey);
+  if (desc.account.replace(/\.tape$/, '') !== channel) { fail(`the TapeRelay key found belongs to ${desc.account}, not ${channel}; set ${keyVarFor(channel)} in .env`); return 1; }
+  const w = walletChain(pk);
+  if (ch.holder && ch.holder.toLowerCase() !== w.address.toLowerCase()) { fail(`the wallet in .env (${w.address}) does not hold channel ${channel} (holder ${ch.holder})`); return 1; }
+  const client = createClient();
+  const auth = developerKeyAuth(trKey);
+  for (const p of planned) {
+    const t0 = Date.now();
+    const up = await uploadToServers(client, servers, auth, p.bytes, { plan: p.plan, fileName: p.name, contentType: p.contentType });
+    if (!up.stored) { fail(`${p.name}: ${up.message}`); return 1; }
+    const settled = await Promise.race([up.settled, new Promise((r) => setTimeout(() => r(null), 120_000))]);
+    const okOn = (settled ?? up).ok;
+    pass(`${p.name}: stored on ${okOn.join(', ')} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  }
+  const container = ch.container;
+  const before = w.sent.length;
+  await writeSiteFile({ chain: w, registry: SITE_REGISTRY, container, path: releasePath(version), contentType: 'application/json', bytes: releaseBytes });
+  const recTx = w.sent[w.sent.length - 1];
+  if (w.sent.length - before !== 1) info(`note: the release file took ${w.sent.length - before} transactions; the last one is recorded`);
+  pass(`${releasePath(version)} written to X Layer in block ${recTx.block}: ${explorerTx(recTx.hash)}`);
+  const info2 = await fileInfo(w, SITE_REGISTRY, container, releasePath(version));
+  const entry = { version, path: releasePath(version), sha256: info2.sha256, publishedAt: now, tx: recTx.hash, block: recTx.block };
+  const nextIndex = makeIndex({ ...index, releases: [...index.releases, entry], updatedAt: Math.floor(Date.now() / 1000) });
+  await writeSiteFile({ chain: w, registry: SITE_REGISTRY, container, path: INDEX_PATH, contentType: 'application/json', bytes: encodeJson(nextIndex) });
+  pass(`${INDEX_PATH} updated (${nextIndex.releases.length} release(s))`);
+  await publishViewer(w, container);
+  pass(`published ${version}: ${gatewayUrl(channel)}r/${encodeURIComponent(version)} (spent ${w.fmt(w.spent())})`);
+  const { verify } = await import('./verify.mjs');
+  return verify(channel, { version });
+}

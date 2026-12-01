@@ -1,0 +1,13 @@
+.apex/
+.claude/
+ops/
+site/dist/
+.env
+.env.*
+node_modules/
+.claude/settings.local.json
+.vercel
+dist/
+*.log
+scratch/
+brand/gen/*.png

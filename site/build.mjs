@@ -1,0 +1,59 @@
+// Build the release-page viewer into site/dist: index.html, app.js (one ES module bundle), app.css, icon.svg, the fonts,
+// and the ink masks in dist/ink/ (greyscale JPEGs the page loads only when a stroke needs one). These are the bytes
+// publish writes into each channel's DeWEB site on X Layer (src/cli/publish.mjs viewerFiles walks dist with its web
+// types), so the build is deterministic and starts from an empty dist.
+import { build } from 'esbuild';
+import { mkdir, copyFile, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = dirname(fileURLToPath(import.meta.url));
+const dist = join(root, 'dist');
+await rm(dist, { recursive: true, force: true });
+await mkdir(dist, { recursive: true });
+const r = await build({
+  entryPoints: [join(root, 'src/main.mjs')], bundle: true, format: 'esm', platform: 'browser', target: 'es2022',
+  minify: true, legalComments: 'none', outfile: join(dist, 'app.js'), metafile: true, logLevel: 'warning',
+  // the kernel imports Node built-ins only inside Node-only branches (file cache, hashing fallback); browsers never reach them
+  external: ['node:*'],
+});
+await copyFile(join(root, 'index.html'), join(dist, 'index.html'));
+await copyFile(join(root, 'src/app.css'), join(dist, 'app.css'));
+
+// the mark: 一 (Noto Serif SC Black's own outline) in a 米字格 practice cell, hairline diagonals at 12% ink
+function oklchHex(L, C, hue) {
+  const t = (hue * Math.PI) / 180, a = C * Math.cos(t), b = C * Math.sin(t);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const lin = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+  return '#' + lin.map((x) => { x = Math.min(1, Math.max(0, x)); return Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055)).toString(16).padStart(2, '0'); }).join('');
+}
+const PAPER = oklchHex(0.975, 0.004, 95), INK = oklchHex(0.17, 0.01, 60);
+const ONE = 'M816 550Q816 550 833 535Q850 520 875.5 497Q901 474 929.5 448.5Q958 423 980 402Q978 394 969.5 390Q961 386 948 386H38L29 418H723Z';
+await writeFile(join(dist, 'icon.svg'), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="8" fill="${PAPER}"/><rect x="4.5" y="4.5" width="31" height="31" rx="2" fill="none" stroke="${INK}" stroke-width="2"/><path d="M20 5.5v29M5.5 20h29M5.5 5.5l29 29M34.5 5.5l-29 29" stroke="${INK}" stroke-opacity=".14" stroke-width="1"/><path transform="translate(7.268 31.811) scale(.025237 -.025237)" d="${ONE}" fill="${INK}"/></svg>\n`);
+
+// fonts: Alegreya Sans 500 and 800 (latin) and Noto Serif SC 900 cut to the seven Han glyphs the pages use (OFL 1.1)
+for (const f of await readdir(join(root, 'fonts'))) if (f.endsWith('.woff2')) await copyFile(join(root, 'fonts', f), join(dist, f));
+
+// the ink: every horizontal mask at both sizes (any file's hash can land on any of them), and the vertical one the phone's
+// hero hangs; site/ink holds the sources, written by scratch/ink-process.py
+const inkDir = join(root, 'ink');
+await mkdir(join(dist, 'ink'), { recursive: true });
+const wanted = (await readdir(inkDir)).filter((f) => /^stroke-h-41(0\d|1[01])(-s)?\.jpg$/.test(f) || f === 'stroke-v-5103.jpg').sort();
+for (const f of wanted) await copyFile(join(inkDir, f), join(dist, 'ink', f));
+
+const rows = [];
+for (const f of (await readdir(dist)).sort()) {
+  if (f === 'ink') continue;
+  const b = await readFile(join(dist, f));
+  rows.push({ f, n: b.length, sha: createHash('sha256').update(b).digest('hex').slice(0, 16) });
+}
+for (const f of wanted) { const b = await readFile(join(dist, 'ink', f)); rows.push({ f: `ink/${f}`, n: b.length, ink: true }); }
+for (const { f, n, sha } of rows.filter((x) => !x.ink)) console.log(`${f.padEnd(24)} ${String(n).padStart(8)} B  sha256 ${sha}…  ${Math.ceil(n / 24000)} chunk(s)`);
+const inks = rows.filter((x) => x.ink);
+const sum = (xs) => xs.reduce((a, x) => a + x.n, 0);
+const page = sum(rows.filter((x) => !x.ink));
+console.log(`ink/*.jpg                ${String(sum(inks)).padStart(8)} B  in ${inks.length} files, loaded only when a stroke needs one`);
+console.log(`page without masks ${(page / 1024).toFixed(1)} KB (budget ~300 KB); all files ${(sum(rows) / 1024).toFixed(1)} KB (budget ~1.2 MB); ${rows.reduce((a, x) => a + Math.ceil(x.n / 24000), 0)} chunks on X Layer`);
+const inputs = Object.entries(r.metafile.inputs).sort((a, b) => b[1].bytes - a[1].bytes).slice(0, 6).map(([k, v]) => `${k.replace(/^.*node_modules\//, '')} ${(v.bytes / 1024).toFixed(0)}KB`);
+console.log('largest inputs:', inputs.join(', '));

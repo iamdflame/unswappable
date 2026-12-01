@@ -1,0 +1,59 @@
+name: Unswappable publish
+description: Publish a release to an Unswappable channel. Pages and records go to TapeOut's DeWEB on X Layer, files to TapeRelay, and every file is checked against your published checksums first.
+branding:
+  icon: check-circle
+  color: blue
+inputs:
+  dir:
+    description: Folder holding the release files to publish
+    required: true
+  channel:
+    description: The channel's TapeOut circuit name, for example 12.2.265
+    required: true
+  version:
+    description: Release version (letters, digits and . _ + -)
+    required: false
+    default: ${{ github.ref_name }}
+  title:
+    description: Release title shown on the page
+    required: false
+    default: ''
+  notes:
+    description: Path to a Markdown file with the release notes
+    required: false
+    default: ''
+  checksums:
+    description: Your published SHA-256 sources, comma-separated (a sha256sum-style file URL and/or github:owner/repo@tag). Every file must match, or nothing is published.
+    required: false
+    default: ''
+  dry-run:
+    description: "true to print the plan and cost without sending anything"
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - name: Install
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+    - name: Publish
+      shell: bash
+      env:
+        INPUT_DIR: ${{ inputs.dir }}
+        INPUT_CHANNEL: ${{ inputs.channel }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_TITLE: ${{ inputs.title }}
+        INPUT_NOTES: ${{ inputs.notes }}
+        INPUT_CHECKSUMS: ${{ inputs.checksums }}
+        INPUT_DRY: ${{ inputs.dry-run }}
+      run: |
+        args=(publish "$INPUT_DIR" --channel "$INPUT_CHANNEL" --version "$INPUT_VERSION")
+        [ -n "$INPUT_TITLE" ] && args+=(--title "$INPUT_TITLE")
+        [ -n "$INPUT_NOTES" ] && args+=(--notes "$INPUT_NOTES")
+        [ -n "$INPUT_CHECKSUMS" ] && args+=(--checksums "$INPUT_CHECKSUMS")
+        [ "$INPUT_DRY" = "true" ] && args+=(--dry-run)
+        node "${{ github.action_path }}/bin/unswappable.mjs" "${args[@]}"
