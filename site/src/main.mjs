@@ -880,7 +880,7 @@ function landingView(r = {}) {
     h('div', { class: 'stats' },
       stat(`${T.matched} of ${T.files}`, 'files byte-identical to GitHub’s own SHA-256'),
       stat(String(T.releases), `releases recorded on X Layer mainnet`),
-      stat(T.tamper.altered != null ? `${T.tamper.altered} of ${T.tamper.altered}` : '-', 'altered blocks refused in the tamper test'),
+      stat(T.tamper.altered != null ? `${T.tamper.altered} of ${T.tamper.altered}` : '-', 'altered objects refused in the tamper test'),
       stat(liveN, liveL)),
     h('p', { class: 'stats-src' }, link('/proof', {}, 'How these were measured'), ' · from the proof log, real releases only'),
     gatewayNote());

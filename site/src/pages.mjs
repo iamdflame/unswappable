@@ -137,7 +137,7 @@ export function makePages(kit) {
       h('div', { class: 'stats' },
         stat(`${T.matched} of ${T.files}`, 'files downloaded back through TapeRelay, byte-identical to GitHub’s own SHA-256'),
         stat(String(T.releases), `release${T.releases === 1 ? '' : 's'} recorded on X Layer mainnet, ${T.refused} refused`),
-        stat(T.tamper.altered != null ? `${T.tamper.altered} of ${T.tamper.altered}` : '-', 'altered blocks refused when one node lied'),
+        stat(T.tamper.altered != null ? `${T.tamper.altered} of ${T.tamper.altered}` : '-', 'altered objects refused when one node lied'),
         stat(fmtN(T.blocks), `blocks fetched, ${T.failed} failed requests`)),
       sec('publishing', 'Publishing: every file must equal the publisher’s own SHA-256 first',
         table(['Upstream release', 'Published upstream', 'Files', 'Size', 'Publisher’s SHA-256 checked', 'Recorded on X Layer', 'Result'],
@@ -148,7 +148,7 @@ export function makePages(kit) {
         latest ? h('details', { class: 'more' }, h('summary', {}, `Every file of ${latest.version}`),
           table(['File', 'Size', 'Blocks', 'X Layer record', 'GitHub’s SHA-256'], latest.rows.map((r) => h('tr', {}, h('td', { class: 'mono' }, r.name), h('td', { class: 'num' }, fmtBytes(r.size)), h('td', { class: 'num' }, String(r.blocks)), h('td', {}, yes(r.recordMatch)), h('td', {}, yes(r.githubMatch)))))) : null),
       sec('tamper', 'A node that lies',
-        h('p', {}, `One storage node was made to serve altered bytes for the 17 MB Windows build. ${T.tamper.altered ?? 'Every'} altered blocks were refused, because each one’s SHA-256 no longer matched its name, and the genuine file was assembled from ${T.tamper.from || 'the other nodes'}.`),
+        h('p', {}, `One storage node was made to serve altered bytes for the 17 MB Windows build. ${T.tamper.altered ?? 'Every'} altered objects (the file’s blocks and the pieces that describe it) were refused, because each one’s SHA-256 no longer matched its name, and the genuine file was assembled from ${T.tamper.from || 'the other nodes'}.`),
         codeBlock(T.tamper.text, 'text')),
       sec('limits', 'Misses and limits',
         ul([
