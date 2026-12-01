@@ -68,7 +68,7 @@ node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums github:you/
 ### From a GitHub release workflow
 
 ```yaml
-- uses: iamdflame/unswappable@v1
+- uses: iamdflame/unswappable@v0.1.1
   with:
     dir: dist
     channel: 12.2.265        # your channel's circuit name, from create-channel
@@ -78,7 +78,7 @@ node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums github:you/
     TAPERELAY_KEY: ${{ secrets.UNSWAPPABLE_TAPERELAY_KEY }}
 ```
 
-Use a wallet that holds the channel's circuit and a little OKB, and nothing else. Anyone with that key can publish to the channel. Every publish is a public, dated record, so a misuse would be visible.
+Use a wallet that holds the channel's circuit and a little OKB, and nothing else. Anyone with that key can publish to the channel. Every publish is a public, dated record, so a misuse would be visible. The Action records each release and stores its files; it leaves your channel's page as it is (refresh the page with `unswappable deploy-viewer --channel <yours>` from the installed CLI).
 
 `create-channel` uses TapeRelay's own one-click setup (`starter.mjs`). It tapes out a minimal identity circuit on TapeOut's official TAPELIQUID processor: a single REF instruction, which burns no transistors. It then opens the circuit's container, writes the channel's TapeRelay discovery file and an empty release index to its DeWEB site, publishes this viewer, and creates a TapeRelay developer key.
 
