@@ -1,0 +1,6 @@
+$ node bin/unswappable.mjs tamper-demo 1420.2.265    # run 2026-12-01T07:39Z, unedited output
+
+Tamper demo: onchainos, independent mirror v4.6.13, "onchainos-x86_64-pc-windows-msvc.exe" (17.0 MB)
+      the node that lies: relay1.taperelay.com (asked first for every object); honest nodes: relay2.taperelay.com:4246, relay3.taperelay.com:4246
+PASS  19 altered object(s) sent by relay1.taperelay.com: every one refused (its SHA-256 did not match its name)
+PASS  genuine file assembled from relay2 (17 blocks): SHA-256 7bfded3590a3…2256c0 = the X Layer record, in 44.2 s
