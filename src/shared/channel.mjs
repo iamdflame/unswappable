@@ -24,7 +24,11 @@ const STATUS = {
   'store-changed': 'the SiteRegistry contract changed its implementation; TapeKit refuses to read it until that is reviewed',
 };
 
-export const makeKernel = (o = {}) => createKernel({ locale: 'en', ...o });
+// X Layer endpoints for the kernel's reads: OKX's two domains and dRPC, the two independent operators TapeKit's own config
+// names. Its default list also has 196.rpc.thirdweb.com, which that config itself counts as OKX (it forwards to OKX), so it
+// adds no independent operator; its public tier answered bursts from this page with HTTP 429 (measured 1 Dec 2026).
+export const XLAYER_RPC_URLS = Object.freeze(['https://rpc.xlayer.tech', 'https://xlayerrpc.okx.com', 'https://xlayer.drpc.org']);
+export const makeKernel = (o = {}) => createKernel({ locale: 'en', rpcUrls: { 196: [...XLAYER_RPC_URLS] }, ...o });
 
 export async function openChannel(kernel, channel) {
   const res = await kernel.resolve(stripTape(channel), { fresh: true });
