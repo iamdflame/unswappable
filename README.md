@@ -33,11 +33,18 @@ npm test                                                       # unit tests for 
 ## Publish your own releases
 
 ```bash
-# .env: DEPLOYER_PRIVATE_KEY=0x… (a wallet holding ~0.09 OKB on X Layer)
+# 1. The plan and its cost, with no key: your own folder and checksums file, planned against the live mirror channel
+node bin/unswappable.mjs publish ./dist --channel 1420.2.265 --version v1.2.3 --checksums ./dist/SHA256SUMS --dry-run
+
+# 2. Your own channel. .env holds DEPLOYER_PRIVATE_KEY=0x… (a wallet with ~0.09 OKB on X Layer)
 node bin/unswappable.mjs create-channel --name "My Tool"     # 0.0813 OKB once: circuit + container, read on chain
-node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums ./dist/SHA256SUMS --dry-run   # the plan and the cost
-node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums ./dist/SHA256SUMS
+node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums https://example.org/my-tool/v1.2.3/SHA256SUMS
 ```
+
+`--checksums` takes your published checksums, and every file must match them or nothing is published. It accepts any of these, comma-separated:
+- a URL, recorded as your outside source;
+- `github:owner/repo@tag`, GitHub's release-asset digests;
+- a local file. This is only a consistency check, recorded as an outside source only with `--checksums-url <where it is published>`.
 
 ### From a GitHub release workflow
 
@@ -45,7 +52,7 @@ node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums ./dist/SHA2
 - uses: iamdflame/unswappable@v1
   with:
     dir: dist
-    channel: 1419.2.265
+    channel: 12.2.265        # your channel's circuit name, from create-channel
     checksums: github:${{ github.repository }}@${{ github.ref_name }}
   env:
     DEPLOYER_PRIVATE_KEY: ${{ secrets.UNSWAPPABLE_HOLDER_KEY }}   # a dedicated wallet that holds only the channel circuit

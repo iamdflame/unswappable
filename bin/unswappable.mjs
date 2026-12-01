@@ -9,7 +9,8 @@ const HELP = `unswappable <command>
   site <circuit> [paths...]                      no-split-view check on any DeWEB site
   tamper-demo <channel> [--version v] [--file name] [--bad-node relay1]
                                                  make one storage node lie; watch every altered block get refused
-  publish <dir> --version v [--title t] [--notes file.md] [--source url] [--checksums url] [--publisher name] [--dry-run]
+  publish <dir> --version v [--channel c] [--title t] [--notes file.md] [--source url]
+          [--checksums <url | file | github:owner/repo@tag>[,...]] [--checksums-url url] [--dry-run]
                                                  publish a release (needs .env; --dry-run needs nothing)
   create-channel --name "Name" [--about text] [--homepage url] [--mirror-of "Project"] [--another] [--resume <channel>]
                                                  open a new channel on X Layer (needs .env and about 0.082 OKB)
@@ -21,8 +22,10 @@ A channel is a TapeOut circuit name, for example 12.2.265`;
 
 const { pos, opt } = parseArgs(process.argv.slice(2));
 const [cmd, ...rest] = pos;
+// The exit code is set, never forced with process.exit(): on Windows, exiting while fetch's sockets are still closing
+// trips a libuv assertion (UV_HANDLE_CLOSING) and the process dies with 0xC0000409. Idle sockets close by themselves.
+let code = 0;
 try {
-  let code = 0;
   if (cmd === 'verify' && rest[0]) code = await (await import('../src/cli/verify.mjs')).verify(rest[0], { version: opt.version || null, download: !!opt.download });
   else if (cmd === 'site' && rest[0]) code = await (await import('../src/cli/verify.mjs')).site(rest[0], rest.slice(1));
   else if (cmd === 'check' && rest[1]) code = await (await import('../src/cli/check.mjs')).check(rest[0], rest[1]);
@@ -32,9 +35,9 @@ try {
   else if (cmd === 'set-index') code = await (await import('../src/cli/setindex.mjs')).setIndex(opt);
   else if (cmd === 'deploy-viewer') code = await (await import('../src/cli/deploy.mjs')).deployViewer(opt);
   else { console.log(HELP); code = cmd ? 2 : 0; }
-  process.exit(code);
 } catch (e) {
   fail(e?.message || String(e));
   if (process.env.DEBUG) console.error(e);
-  process.exit(1);
+  code = 1;
 }
+process.exitCode = code;

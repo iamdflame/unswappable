@@ -27,11 +27,25 @@ const TYPES = {
 };
 const contentTypeFor = (name) => TYPES[extname(name).toLowerCase()] || 'application/octet-stream';
 const VIEWER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../site/dist');
-const CHUNK_GAS_ESTIMATE = 16_000_000n;   // replaced by a measured figure once a real publish has run (see README, "Costs")
+// Measured on X Layer mainnet, 1 Dec 2026: 52 DeWEB writes (24 KB chunks or less) cost 0.00372 OKB at 0.02 gwei,
+// about 3.6M gas per write. Used only for the dry-run's estimate; the real cost is what the receipts say.
+const CHUNK_GAS_ESTIMATE = 3_600_000n;
 
-/** Publisher checksums: a sha256sum/BSD-style text file at a URL, or github:<owner>/<repo>@<tag> (GitHub's release-asset digests) */
-export async function publisherChecksums(src) {
+/**
+ * Publisher checksums from one source:
+ *   https://…              a sha256sum- or BSD-style text file the publisher published (recorded as the outside source)
+ *   github:owner/repo@tag  GitHub's release-asset digests (the release page is recorded as the source)
+ *   a local file path      the build's own SHA256SUMS: a consistency check only, recorded as an outside source only when
+ *                          the caller passes the URL where that same file is published (sourceUrl)
+ */
+export async function publisherChecksums(src, { sourceUrl = null } = {}) {
   const map = new Map();
+  if (!/^https?:\/\//i.test(src) && !src.startsWith('github:')) {
+    let text;
+    try { text = await readFile(resolve(src), 'utf8'); } catch { throw new Error(`checksums file ${src} could not be read`); }
+    parseSums(text, map, sourceUrl);
+    return { map, source: sourceUrl, local: resolve(src) };
+  }
   const gh = /^github:([\w.-]+)\/([\w.-]+)@(.+)$/.exec(src);
   if (gh) {
     const url = `https://api.github.com/repos/${gh[1]}/${gh[2]}/releases/tags/${encodeURIComponent(gh[3])}`;
@@ -44,14 +58,17 @@ export async function publisherChecksums(src) {
   }
   const r = await fetch(src, { headers: { 'user-agent': 'unswappable-cli' } });
   if (!r.ok) throw new Error(`checksums ${src}: HTTP ${r.status}`);
-  const text = await r.text();
+  parseSums(await r.text(), map, src);
+  return { map, source: src };
+}
+
+function parseSums(text, map, source) {
   for (const line of text.split(/\r?\n/)) {
     let m = /^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$/.exec(line);
-    if (m) { map.set(m[2].replace(/^\.\//, ''), { value: m[1].toLowerCase(), source: src }); continue; }
+    if (m) { map.set(m[2].replace(/^\.\//, ''), { value: m[1].toLowerCase(), source }); continue; }
     m = /^SHA256 \((.+)\) = ([0-9a-fA-F]{64})\s*$/.exec(line);
-    if (m) map.set(m[1], { value: m[2].toLowerCase(), source: src });
+    if (m) map.set(m[1], { value: m[2].toLowerCase(), source });
   }
-  return { map, source: src };
 }
 
 async function listFiles(dir) {
@@ -134,18 +151,29 @@ export async function publish(dir, opt) {
   // 2. the publisher's own checksums (the outside check). --checksums takes one or more sources, comma-separated:
   //    a sha256sum-style file URL and/or github:<owner>/<repo>@<tag>. Every file must be listed by at least one source,
   //    every source that lists a file must agree with it, and the publisher's own file is preferred as the recorded source.
+  let checksumsUrl = null;
   if (opt.checksums) {
     const sources = [];
-    for (const src of String(opt.checksums).split(',').map((s) => s.trim()).filter(Boolean)) sources.push({ src, ...(await publisherChecksums(src)) });
-    sources.sort((a, b) => (a.src.startsWith('github:') ? 1 : 0) - (b.src.startsWith('github:') ? 1 : 0));
+    const sourceUrl = opt['checksums-url'] ? String(opt['checksums-url']) : null;
+    for (const src of String(opt.checksums).split(',').map((s) => s.trim()).filter(Boolean)) sources.push({ src, ...(await publisherChecksums(src, { sourceUrl })) });
+    // the publisher's own file first, GitHub's digests next, an unpublished local file last
+    const rank = (s) => (s.local && !s.source ? 2 : s.src.startsWith('github:') ? 1 : 0);
+    sources.sort((a, b) => rank(a) - rank(b));
+    checksumsUrl = sources.find((s) => s.source && !s.src.startsWith('github:'))?.source ?? null;
+    const localFiles = new Set(sources.filter((s) => s.local).map((s) => s.local));
     for (const p of planned) {
+      if (localFiles.has(resolve(p.path))) { info(`${p.name}: this is the checksums file itself; it is published as it is`); continue; }
       const listed = sources.map((s) => ({ s, want: s.map.get(p.name) })).filter((x) => x.want);
-      if (!listed.length) { fail(`${p.name}: no publisher checksum source lists this file (${sources.map((s) => s.src).join(', ')})`); return 1; }
+      if (!listed.length) { fail(`${p.name}: no checksum source lists this file (${sources.map((s) => s.src).join(', ')})`); return 1; }
       const wrong = listed.find((x) => x.want.value !== p.sha256);
-      if (wrong) { fail(`${p.name}: SHA-256 differs from ${wrong.s.source} (${wrong.want.value}); nothing was published`); return 1; }
-      const first = listed[0].want;
-      p.publisherSha256 = { value: first.value, source: first.source, checkedAt: Math.floor(Date.now() / 1000) };
-      pass(`${p.name}: equals the SHA-256 its publisher published (${listed.map((x) => (x.s.src.startsWith('github:') ? 'GitHub release digest' : x.s.source)).join(' and ')})`);
+      if (wrong) { fail(`${p.name}: SHA-256 differs from ${wrong.s.source || wrong.s.src} (${wrong.want.value}); nothing was published`); return 1; }
+      const outside = listed.find((x) => x.want.source);
+      if (outside) {
+        p.publisherSha256 = { value: outside.want.value, source: outside.want.source, checkedAt: Math.floor(Date.now() / 1000) };
+        pass(`${p.name}: equals the SHA-256 its publisher published (${listed.filter((x) => x.want.source).map((x) => (x.s.src.startsWith('github:') ? 'GitHub release digest' : x.s.source)).join(' and ')})`);
+      } else {
+        pass(`${p.name}: equals the build's own checksums file (${listed[0].s.src}); not recorded as an outside source until --checksums-url says where it is published`);
+      }
     }
   }
 
@@ -164,7 +192,7 @@ export async function publish(dir, opt) {
   info(`TapeRelay nodes: ${servers.join(', ')} (stored once 2 have every object)`);
 
   const notes = opt.notes ? await readFile(resolve(String(opt.notes)), 'utf8') : '';
-  const source = opt.source ? { url: String(opt.source), checksums: opt.checksums && !String(opt.checksums).startsWith('github:') ? String(opt.checksums) : null, publisher: opt.publisher ? String(opt.publisher) : null } : null;
+  const source = opt.source ? { url: String(opt.source), checksums: checksumsUrl, publisher: opt.publisher ? String(opt.publisher) : null } : null;
   const now = Math.floor(Date.now() / 1000);
   const draft = makeRelease({
     channel: channel || '0.2.265', version, title: opt.title ? String(opt.title) : `${index?.name ? index.name + ' ' : ''}${version}`, notes, publishedAt: now, prev, source,
