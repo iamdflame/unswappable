@@ -54,7 +54,7 @@ function where() {
 
 // ---------- state ----------
 const chState = (channel) => ({ channel, kernel: null, ch: null, index: null, indexFile: null, releases: new Map(), records: new Map(), receipts: new Map(), checks: [], error: null, unreachable: false, agree: null, chain: null, finished: false, waiters: [] });
-const S = { here: where(), device: undefined, own: null, feat: null, featName: null };
+const S = { here: where(), device: undefined, own: null, feat: null, featName: null, others: new Map(), verified: new Map() };
 S.own = chState(S.here.channel);
 /** the landing is decided by the address alone, so its structure is drawn at once and never swapped while loading */
 const isLanding = () => S.here.channel === PRODUCT_CHANNEL || !!S.here.feature;
@@ -65,7 +65,7 @@ function changed() {
   queued = true;
   queueMicrotask(() => {
     queued = false;
-    for (const cs of [S.own, S.feat]) if (cs) cs.waiters = cs.waiters.filter((w) => !w());
+    for (const cs of [S.own, S.feat, ...S.others.values()]) if (cs) cs.waiters = cs.waiters.filter((w) => !w());
     try { view?.update(); } catch (e) { console.error(e); }
   });
 }
@@ -93,7 +93,8 @@ async function runChecks(cs) {
   cs.onIndex?.();
   const c3 = add('releases');
   const bad = [], lost = [];
-  for (const entry of cs.index.releases) {
+  // the latest first: it is the one the home shows and its button opens; every release is still read and checked
+  for (const entry of [...cs.index.releases].sort((a, b) => b.block - a.block)) {
     try { const r = await readRelease(cs.kernel, cs.ch, entry); if (r.problems.length) bad.push(`${entry.version}: ${r.problems.join('; ')}`); else cs.releases.set(entry.version, { entry, release: r.release, file: r.file }); }
     catch (e) { (unreachable(e) ? lost : bad).push(`${entry.version}: ${reasonOf(e)}`); }
     changed();
@@ -165,6 +166,37 @@ function startFeatured(channel, name) {
 }
 S.own.onIndex = () => { const f = S.own.index?.featured?.[0]; if (f) startFeatured(f.channel, f.name); };
 
+/**
+ * The channel a #/c/<channel>/… route shows inside this page. Only a channel this page's own index features (or the
+ * local ?feature= stand-in): the product's origin vouches for the channels it features, not for any circuit a link may
+ * name. Returns that channel's state (its checks run once in this tab and are reused by every view), null while this
+ * page's own index is still being read, or false when the channel is not featured here.
+ */
+function featuredState(ch) {
+  if (S.feat?.channel === ch) return S.feat;
+  if (S.others.has(ch)) return S.others.get(ch);
+  if (S.here.feature === ch) { startFeatured(ch, null); return S.feat; }
+  const ix = S.own.index;
+  if (!ix) return null;
+  const fe = (ix.featured || []).find((x) => x.channel === ch);
+  if (!fe) return false;
+  if (!S.feat) { startFeatured(fe.channel, fe.name); return S.feat; }
+  const cs = chState(ch);
+  cs.name = fe.name;
+  S.others.set(ch, cs);
+  runChecks(cs).catch((e) => { cs.error = e?.message || String(e); changed(); });
+  return cs;
+}
+/** a channel's name: from its own checked index, else the name this page features it under */
+const channelName = (cs) => cs?.index?.name || (cs === S.feat ? S.featName : cs?.name) || '';
+
+/** bytes this tab has checked block by block against a record that checked out; the last two files are kept */
+function remember(f, r) {
+  S.verified.delete(f.sha256);
+  S.verified.set(f.sha256, { bytes: r.bytes, blocks: r.blocks, servedBy: r.servedBy, sha256: r.sha256, at: Date.now() });
+  while (S.verified.size > 2) S.verified.delete(S.verified.keys().next().value);
+}
+
 // ---------- routing ----------
 function currentPath() {
   const hs = location.hash.replace(/^#/, '');
@@ -173,17 +205,22 @@ function currentPath() {
   return p.replace(/\/+$/, '') || '/';
 }
 function route() {
-  const p = currentPath();
+  let p = currentPath(), chan = null;
+  // #/c/<channel>/…: a channel this page features, shown inside this page (the host's own channel keeps its plain routes)
+  const c = /^\/c\/(\d+\.\d+\.\d+)(\/.*)?$/.exec(p);
+  if (c) { if (c[1] !== S.here.channel) chan = c[1]; p = c[2] || '/'; }
+  const prefix = chan ? `/c/${chan}` : '';
+  const at = (o) => ({ chan, prefix, ...o });
   // /r/<version>/download opens a release with its download button focused; /r/<version>/watch also starts the checked
   // download of its suggested file, without saving it unless asked (versions cannot contain a slash)
   const m = /^\/r\/([^/]+)(?:\/(download|watch))?$/.exec(p);
-  if (m) return { view: 'release', version: m[1], focus: m[2] || null, key: `/r/${m[1]}` };
-  if (p === '/check') return { view: 'check', key: p };
-  if (p === '/how') return { view: 'how', key: p };
+  if (m) return at({ view: 'release', version: m[1], focus: m[2] || null, key: `${prefix}/r/${m[1]}` });
+  if (p === '/check') return at({ view: 'check', key: `${prefix}/check` });
+  if (p === '/how') return { view: 'how', key: p, chan: null, prefix: '' };
   // /watch: the home's primary action, taken before X Layer had named the release (index.html links here, so a click
   // made before this script ran is kept); the home opens the latest release as soon as it is known
-  if (p === '/watch') return { view: 'home', key: '/', watch: true };
-  return { view: 'home', key: '/' };
+  if (p === '/watch') return at({ view: 'home', key: prefix || '/', watch: true });
+  return at({ view: 'home', key: prefix || '/' });
 }
 const href = (path) => `#${path.split('/').map((s) => encodeURIComponent(s)).join('/')}`;
 const link = (path, attrs, ...kids) => h('a', { href: href(path), ...attrs }, ...kids);
@@ -196,11 +233,19 @@ function channelHref(channel, hashPath = '/') {
   qs.set('channel', channel); qs.delete('feature');
   return `/?${qs}#${hashPath}`;
 }
-/** a release page; focus: null, 'download' (its download button focused) or 'watch' (its check starts on arrival) */
+/** the routes of a channel shown inside this page: none for the host's own channel, #/c/<channel> for one it features */
+const prefixOf = (cs) => (!cs || cs === S.own ? '' : `/c/${cs.channel}`);
+/**
+ * a release page; focus: null, 'download' (its download button focused) or 'watch' (its check starts on arrival).
+ * A featured channel's release opens inside this page, on this origin, with the checks this tab already ran for it;
+ * its own site (another TapeKit boot) is the "Open on the channel's own site" link on that page.
+ */
 const releaseHref = (cs, v, focus = null) => {
   const tail = focus === true || focus === 'download' ? '/download' : focus === 'watch' ? '/watch' : '';
-  return cs === S.own ? href(`/r/${v}${tail}`) : channelHref(cs.channel, `/r/${encodeURIComponent(v)}${tail}`);
+  return href(`${prefixOf(cs)}/r/${v}${tail}`);
 };
+/** where the publisher's page lives: the channel's own container and site, one TapeKit address per channel */
+const ownSiteLink = (channel, path = '/') => ext(channelHref(channel, path), 'Open on the channel’s own site', extSvg());
 
 // ---------- small pieces ----------
 const markSvg = (cls = 'mark') => svg(zhengMarkSvg({ cls }));
@@ -289,8 +334,8 @@ function zhengBlock(getCs, { size = 'm', title = 'Checked in this browser', glos
 
 // ---------- layout ----------
 function header(r) {
-  const landing = r.view === 'home' && isLanding();
-  const items = [...(landing ? [] : [['/', 'Releases']]), ['/check', 'Check a file'], ['/how', 'How it works']];
+  const landing = r.view === 'home' && !r.chan && isLanding(), P = r.prefix || '';
+  const items = [...(landing ? [] : [[P || '/', 'Releases']]), [`${P}/check`, 'Check a file'], ['/how', 'How it works']];
   const nav = (cls) => h('nav', { class: cls, 'aria-label': 'Main' }, items.map(([p, t]) => link(p, { 'aria-current': r.key === p ? 'page' : null }, t)), h('a', { href: REPO_URL, target: '_blank', rel: 'noopener', class: 'nav-src' }, 'Source', extSvg()));
   return h('header', { class: 'top' },
     h('a', { class: 'skip', href: '#main', onclick: (e) => { e.preventDefault(); document.getElementById('main')?.focus(); } }, 'Skip to content'),
@@ -311,8 +356,8 @@ function tierNote() {
 /** on the gateway tier the note also stands beside the checks, where a visitor reads them, not only in the footer */
 const gatewayNote = () => (S.here.tier === 'gateway' ? h('p', { class: 'tier warn up' }, h('strong', {}, 'Gateway tier. '), GATEWAY_TEXT.replace(/^You opened TapeKit’s gateway tier \(used by in-app and some private browsers\): /, 'You opened this page through TapeKit’s gateway (in-app and some private browsers do): ')) : null);
 
-function footer() {
-  const cmd = `git clone ${REPO_URL} && cd unswappable && npm install && node bin/unswappable.mjs verify ${S.here.channel || '<channel>'}`;
+function footer(r = {}) {
+  const cmd = `git clone ${REPO_URL} && cd unswappable && npm install && node bin/unswappable.mjs verify ${r.chan || S.here.channel || '<channel>'}`;
   return h('footer', { class: 'foot' }, h('div', { class: 'foot-in' },
     h('div', { class: 'foot-cli' }, h('h2', {}, 'Check it without this page'), h('p', {}, 'From your own terminal, with no key and no wallet:'), cmdLine(cmd), tierNote()),
     h('div', { class: 'foot-meta' },
@@ -330,26 +375,48 @@ function render() {
   app.append(main);
   view = makeView(r);
   main.append(view.el);
-  app.append(footer());
+  app.append(footer(r));
   view.update();
 }
+/** the channel a view shows: this page's own, or one it features (#/c/<channel>), whose checks this tab runs once */
+function viewChannel(r) {
+  if (!r.chan) return { own: true, prefix: '', channel: S.own.channel, cs: () => S.own };
+  return { own: false, prefix: r.prefix, channel: r.chan, cs: () => featuredState(r.chan) };
+}
 function makeView(r) {
+  const vc = viewChannel(r);
   // the landing keeps its structure whatever X Layer answers: its hero says what went wrong in place
-  const isFatal = () => fatal() && !(r.view === 'home' && isLanding());
-  const make = () => (isFatal() ? errorView() : r.view === 'release' ? releaseView(r.version, r.focus) : r.view === 'check' ? checkView() : r.view === 'how' ? howView() : homeView(r));
-  let inner = make(), wasFatal = isFatal();
+  const state = () => {
+    if (fatal() && !(r.view === 'home' && !r.chan && isLanding())) return 'host';
+    if (!r.chan || r.view === 'how') return 'ok';
+    const cs = vc.cs();
+    return cs === false ? 'stranger' : cs && cs.error && !cs.index ? 'chan' : 'ok';
+  };
+  const make = (st) => (st === 'host' ? errorView(() => S.own) : st === 'chan' ? errorView(vc.cs) : st === 'stranger' ? strangerView(r)
+    : r.view === 'release' ? releaseView(r.version, r.focus, vc) : r.view === 'check' ? checkView(vc) : r.view === 'how' ? howView() : homeView(r, vc));
+  let was = state(), inner = make(was);
   const el = h('div', { class: 'view' }, inner.el);
   return {
     el,
-    update() { if (isFatal() !== wasFatal) { inner.destroy?.(); inner = make(); wasFatal = isFatal(); clear(el).append(inner.el); } inner.update(); },
+    update() { const st = state(); if (st !== was) { inner.destroy?.(); inner = make(st); was = st; clear(el).append(inner.el); } inner.update(); },
     destroy() { inner.destroy?.(); },
   };
+}
+
+/** a #/c/ link to a channel this page does not feature: it is not shown here, only on its own site */
+function strangerView(r) {
+  const el = h('section', { class: 'error-view' }, h('div', { class: 'err-copy' },
+    h('h1', {}, 'This page shows only the channels it features.'),
+    h('p', { class: 'err-why' }, `Channel ${r.chan} is not one of them, so nothing from it is shown here.`),
+    h('p', { class: 'lede' }, 'Every channel has its own site, read from its own container on X Layer. ', ownSiteLink(r.chan, (r.key || '').replace(r.prefix, '') || '/'), '.'),
+    h('div', { class: 'cta' }, link('/', { class: 'btn ghost' }, 'Back to Unswappable'))));
+  return { el, update() { setTitle('Not shown here'); } };
 }
 const fatal = () => !!(S.own.error && !S.own.index);
 
 // ---------- the error state: 正 stops at the check that did not pass ----------
-function errorView() {
-  const z = zhengBlock(() => S.own, { size: 'l', title: 'The checks that ran', gloss: false });
+function errorView(getCs = () => S.own) {
+  const z = zhengBlock(getCs, { size: 'l', title: 'The checks that ran', gloss: false });
   const h1 = h('h1', {}), why = h('p', { class: 'err-why' }), lede = h('p', { class: 'lede' });
   const el = h('section', { class: 'error-view' },
     h('div', { class: 'err-copy' }, h1, why, lede,
@@ -360,8 +427,8 @@ function errorView() {
     el,
     update() {
       z.update();
-      const e = String(S.own.error || ''), sentence = `${e.charAt(0).toUpperCase()}${e.slice(1)}${/[.!?]$/.test(e) ? '' : '.'}`;
-      if (S.own.unreachable) {
+      const cs = getCs() || S.own, e = String(cs.error || ''), sentence = `${e.charAt(0).toUpperCase()}${e.slice(1)}${/[.!?]$/.test(e) ? '' : '.'}`;
+      if (cs.unreachable) {
         // nothing failed to match: the page simply could not ask X Layer, so it claims nothing
         put(h1, 'Can’t reach X Layer right now.');
         put(why, 'So nothing here is marked checked: this page can’t check the channel until X Layer answers.');
@@ -378,9 +445,9 @@ function errorView() {
   };
 }
 
-function homeView(r = {}) {
+function homeView(r = {}, vc = viewChannel(r)) {
   // decided by the address, never by what X Layer answers later, so the first paint is the final structure
-  const inner = isLanding() ? landingView(r) : channelHome(r);
+  const inner = !r.chan && isLanding() ? landingView(r) : channelHome(r, vc);
   return { el: h('div', { class: 'home' }, inner.el), update: () => inner.update(), destroy: () => inner.destroy?.() };
 }
 
@@ -510,7 +577,9 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false }) {
   self.update = () => {
     strip.update();
     const cs = getCs(), l = latestEntry(cs);
-    if (!target && l && checkOf(cs, 'index')?.state === 'ok') {
+    // ready once X Layer has named the release (its index checked out) and its record file has been read and checked,
+    // so the release page it opens can draw at once; until then a click is held, never sent anywhere else
+    if (!target && l && checkOf(cs, 'index')?.state === 'ok' && cs.releases.has(l.version)) {
       // X Layer has named the release (its index checked out): the button now opens it, and starts its check there
       target = releaseHref(cs, l.version, 'watch');
       primary.href = target;
@@ -523,8 +592,11 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false }) {
       const bad = cs?.error ? cs : S.own.error ? S.own : null;
       if (bad) { held = false; put(wait, bad.unreachable ? NO_REACH : `The release could not be read: ${bad.error}`); retry.hidden = false; }
       else if (cs?.index && !l) put(wait, 'No release is recorded here yet.');
+      else if (l && checkOf(cs, 'releases')?.state === 'bad' && !cs.releases.has(l.version)) put(wait, 'The latest release’s record did not check out, so it is not opened from here.');
       else if (!cs && S.own.index && !S.own.index.featured?.length) put(wait, 'No release is featured here yet.');
     }
+    // the record the button's release page shows is checked here already, so that page opens with it
+    if (cs && l && cs.releases.has(l.version)) recordOf(cs, l.version);
     if (!self.file && cs && l && cs.releases.has(l.version) && S.device !== undefined) {
       const hf = heroFile(cs);
       if (hf) { self.file = hf; build(hf, cs); }
@@ -639,12 +711,13 @@ function publishMovement() {
 }
 
 // ---------- a channel's own home: the mirror ----------
-function channelHome(r = {}) {
+function channelHome(r = {}, vc = viewChannel(r)) {
   // the channel's own name comes from its record: its line is held empty (not a placeholder sentence) until X Layer answers
   const title = h('h1', { class: 'ch-title', 'aria-busy': 'true' });
   const about = h('p', { class: 'lede ch-about' });
   const mirror = h('div', { class: 'mirror-slot' });
-  const hero = liveHero(() => S.own, { label: 'This channel, checked in this browser', hold: !!r.watch, head: [h('p', { class: 'eyebrow' }, `Channel ${S.own.channel || ''}`), title], body: [mirror, about] });
+  const via = vc.own ? null : h('p', { class: 'via' }, `Shown inside Unswappable’s page, checked in this browser. `, ownSiteLink(vc.channel, '/'));
+  const hero = liveHero(() => vc.cs() || null, { label: 'This channel, checked in this browser', hold: !!r.watch, head: [h('p', { class: 'eyebrow' }, `Channel ${vc.channel || ''}`), title], body: [via, mirror, about] });
   const hist = h('ol', { class: 'history' });
   const histBand = h('section', { class: 'mv history-band', hidden: true }, h('h2', {}, 'Every release, in order'), h('p', { class: 'mv-lede' }, 'Each record is an outline drawn from its SHA-256. It fills once this browser has checked it against X Layer, and each release names the one before it.'), hist);
   const rows = new Map();
@@ -652,8 +725,8 @@ function channelHome(r = {}) {
     el: h('div', { class: 'channel-home' }, hero.el, histBand),
     update() {
       hero.update();
-      const cs = S.own, ix = cs.index;
-      setTitle(ix ? `${ix.name} on Unswappable` : 'Checking a channel on Unswappable');
+      const cs = vc.cs(), ix = cs?.index;
+      setTitle(ix ? `${ix.name}${vc.own ? '' : ` (channel ${vc.channel})`} on Unswappable` : 'Checking a channel on Unswappable');
       if (!ix) return;
       if (title.textContent !== ix.name) { title.textContent = ix.name; title.removeAttribute('aria-busy'); }
       if (ix.about && about.textContent !== ix.about) about.textContent = ix.about;
@@ -666,7 +739,7 @@ function channelHome(r = {}) {
         if (!r) {
           const cv = h('canvas', { class: 'hist-cv' });
           const state = h('span', { class: 'hstate' }, 'checking');
-          const li = h('li', { class: 'hist' }, cv, h('div', { class: 'hist-meta' }, h('h3', {}, link(`/r/${e.version}`, {}, e.version)), h('p', {}, `Recorded ${fmtDay(e.publishedAt)} in block ${fmtN(e.block)}. `, state)));
+          const li = h('li', { class: 'hist' }, cv, h('div', { class: 'hist-meta' }, h('h3', {}, link(`${vc.prefix}/r/${e.version}`, {}, e.version)), h('p', {}, `Recorded ${fmtDay(e.publishedAt)} in block ${fmtN(e.block)}. `, state)));
           const stroke = new Stroke(cv, strokeOf(e.sha256), { blocks: 1, ticks: 'none', fill: 0.82, lazy: true });
           r = { li, stroke, state, inked: false };
           rows.set(e.version, r);
@@ -715,17 +788,20 @@ const detected = detectDevice().then((d) => { S.device = d; }).catch(() => { S.d
  * channel's name, the record and the files fill in as X Layer answers. focus: 'download' focuses the suggested file's
  * button; 'watch' starts that file's checked download on arrival, without saving it unless asked.
  */
-function releaseView(version, focus) {
+function releaseView(version, focus, vc = viewChannel({})) {
   const strokes = [];
   const put = (node, t) => { if (node.textContent !== t) node.textContent = t; };
-  const crumb = link('/', {}, 'All releases');
+  const crumb = link(vc.prefix || '/', {}, 'All releases');
+  // shown inside this page: say which channel it is, and where its own site is
+  const viaName = h('span', {}, '');
+  const via = vc.own ? null : h('p', { class: 'via' }, h('strong', {}, `Channel ${vc.channel}`), viaName, '. Shown inside Unswappable’s page, checked in this browser. ', ownSiteLink(vc.channel, `/r/${version}`));
   const mirrorSlot = h('div', { class: 'mirror-slot' });
   const sub = h('p', { class: 'rel-sub' }, 'Reading this release’s record on X Layer…');
   const rec = h('div', { class: 'record', 'aria-live': 'polite' }, h('p', { class: 'rk' }, 'The X Layer record'), h('p', { class: 'rv wait' }, 'Reading the transaction that wrote this release…'));
   const pubSlot = h('div', { class: 'pub-slot' });
   const leadSlot = h('div', { class: 'rel-lead' });
   const head = h('section', { class: 'rel-head' },
-    h('div', { class: 'rel-title' }, h('p', { class: 'crumb' }, crumb), h('h1', {}, version), mirrorSlot, sub, leadSlot),
+    h('div', { class: 'rel-title' }, h('p', { class: 'crumb' }, crumb), via, h('h1', {}, version), mirrorSlot, sub, leadSlot),
     h('aside', { class: 'rel-side' }, rec, pubSlot, gatewayNote()));
   const body = h('div', { class: 'rel-body' });
   const el = h('div', { class: 'release' }, h('div', { class: 'release-in' }, head, body));
@@ -735,7 +811,9 @@ function releaseView(version, focus) {
   return {
     el,
     update() {
-      const cs = S.own, ix = cs.index, x = cs.releases.get(version);
+      const cs = vc.cs() || null, ix = cs?.index, x = cs?.releases.get(version);
+      if (!vc.own && cs) put(viaName, channelName(cs) ? `, ${channelName(cs)}` : '');
+      if (!cs) { setTitle(`${version} on Unswappable`); return; }
       if (ix) { put(crumb, ix.name); if (!mirrorSlot.firstChild) { const m = mirrorNote(ix); if (m) mirrorSlot.append(m); } }
       if (!built) {
         const listed = ix?.releases?.some((e) => e.version === version), c3 = checkOf(cs, 'releases');
@@ -757,13 +835,13 @@ function releaseView(version, focus) {
         body.append(built.el);
         if (focus) requestAnimationFrame(() => {
           const b = built.lead?.button;
-          if (b) { b.scrollIntoView({ block: 'center' }); b.focus({ preventScroll: true }); }
+          if (b) { const q = b.getBoundingClientRect(); if (q.top < 0 || q.bottom > innerHeight) b.scrollIntoView({ block: 'center' }); b.focus({ preventScroll: true }); }   // scroll only when the button is out of sight, so the page's head stays in view
         });
       }
       built.update();
       card.update(cs, x);
       if (focus === 'watch' && !watched && built.lead) { watched = true; built.lead.ui.run('real', { save: false }); }
-      setTitle(`${x.release.title} on Unswappable`);
+      setTitle(`${x.release.title}${vc.own ? '' : ` · channel ${vc.channel}`} on Unswappable`);
     },
     destroy() { for (const s of strokes) s.destroy(); built?.destroy?.(); },
   };
@@ -793,7 +871,7 @@ function recordCard(version, rec) {
             h('p', { class: 'rt' }, `${fmtWhen(r.time)}, and never rewritten since. Checked in this browser at ${fmtClock(r.at)}.`),
             h('p', { class: 'rmeta' }, `Channel ${cs.ch.channel}, container `, ext(explorerAddress(cs.ch.container), h('code', {}, shortHash(cs.ch.container, 4))), '. ', x.release.prev ? `It names the release before it, ${x.release.prev.version}, by its hash.` : 'The first release in this channel.'),
             rx,
-            h('p', { class: 'rx-also' }, 'Also on ', ext(okxExplorerTx(r.tx), 'OKX Explorer', extSvg()), ' · ', ext(explorerTx(r.tx), 'OKLink', extSvg())));
+            h('p', { class: 'rx-also' }, 'Open it in ', ext(okxExplorerTx(r.tx), 'OKX Explorer', extSvg())));
         } else if (r.unreachable) {
           put(h('p', { class: 'rv lost' }, NO_REACH),
             h('p', { class: 'rt' }, `This release’s record couldn’t be read from X Layer at ${fmtClock(r.at)} (${r.problems.join('; ')}). No file from it is saved until it can be read and checked.`),
@@ -1020,9 +1098,23 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
   async function real(id, signal, t, saveNow) {
     if (gate) { t.phase('gate'); await gate(); if (id !== runId) return; }
     t.phase('manifest');
+    // these exact bytes were already checked block by block in this tab (the landing's hero, an earlier run): the
+    // record above has just checked out again, so the same bytes are handed over without fetching them twice
+    const seen = S.verified.get(f.sha256);
+    if (seen && seen.blocks === blocksOf(f.size)) {
+      stopClock();
+      stroke.setBlocks(seen.blocks); stroke.setChecked(seen.blocks);
+      kept = seen;
+      const head = `All ${plural(seen.blocks, 'block')} checked. This is the file the publisher released.`;
+      const when = `checked block by block in this browser at ${fmtClock(seen.at)}, from ${servedText(seen.servedBy)}; its SHA-256 equals the X Layer record, which this browser checked.`;
+      if (saveNow || saveAsked) { say(head, `Saved as ${f.name}: ${fmtBytes(f.size)}, ${when}`, 'ok'); save(seen); }
+      else say(head, `${fmtBytes(f.size)}, ${when}${note ? ' Nothing was saved.' : ''}`, 'ok', h('div', { class: 'after' }, saveBtn(seen), ...(after ? after() : [])));
+      return;
+    }
     const client = createClient({ fetch: boundFetch(signal, t.onBytes) });
     const r = await downloadVerified({ client, servers: f.servers, manifestHash: f.manifest, file: f, signal, concurrency: lineConcurrency(), onStart: t.onStart, onProgress: t.onProgress });
     if (id !== runId) return;
+    remember(f, r);
     stopClock();
     stroke.setChecked(r.blocks);
     kept = r;
@@ -1131,20 +1223,27 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
       stroke.setActive(true);
       const t = tracker(id);
       if (mode === 'lying') say('Starting the demonstration…', 'Nothing is saved until every block matches.', 'run'); else t.show();
-      (mode === 'lying' ? lying(id, c.signal, t) : real(id, c.signal, t, saveNow)).catch((e) => {
-        if (id !== runId) return;              // cancelled: the line already says so
-        stopClock();
+      // when the run ends, it is over at once: runId moves on, so callbacks from workers still in flight (a failed
+      // download leaves its other blocks running) can no longer write the line or ink the stroke, and its requests stop
+      const over = () => { if (id !== runId) return false; runId++; c.abort(); stopClock(); return true; };
+      (mode === 'lying' ? lying(id, c.signal, t) : real(id, c.signal, t, saveNow)).then(() => {
+        if (!over()) return;                   // cancelled meanwhile: the line already says so
+        const ok = !!kept; end(); onEnd?.(ok);
+      }, (e) => {
+        if (!over()) return;                   // cancelled: the line already says so
         const x = e?.code === 'demo' ? { main: `The demonstration didn’t go as expected: ${e.message}.`, sub: 'Nothing was saved.' } : failText(e);
         if (/^record-/.test(e?.code || '')) stroke.reset();
         if (x.block != null) stroke.setCut(x.block);
         say(x.main, x.sub, e?.code === 'aborted' ? 'run' : x.kind || 'refuse', mode === 'lying' ? demoNote() : null);
-      }).finally(() => { if (id === runId) { const ok = !!kept; end(); onEnd?.(ok); } });
+        end(); onEnd?.(false);
+      });
     },
   };
 }
 
 // ---------- Check a file ----------
-function checkView() {
+function checkView(vc = viewChannel({})) {
+  const viaName = h('span', {}, '');
   const input = h('input', { type: 'file', id: 'pick', class: 'sr-file', tabindex: '-1' });
   const chooser = h('button', { type: 'button', class: 'btn primary', onclick: () => input.click() }, tipSvg(), h('span', {}, 'Choose a file'));
   const cvWrap = h('div', { class: 'check-ink' });
@@ -1153,13 +1252,13 @@ function checkView() {
   const again = h('div', { class: 'again', hidden: true }, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => input.click() }, 'Check another file'), h('span', { class: 'drop-small' }, 'or drop one on this sheet'));
   const zone = h('div', { class: 'drop' }, cvWrap, out, prompt, again);
   let stroke = null, runId = 0;
-  const pools = () => [S.own, S.feat].filter(Boolean);
+  const pools = () => (vc.own ? [S.own, S.feat] : [vc.cs() || null]).filter(Boolean);
   const over = (on) => zone.classList.toggle('over', on);
   zone.addEventListener('dragover', (e) => { e.preventDefault(); over(true); });
   zone.addEventListener('dragleave', () => over(false));
   zone.addEventListener('drop', (e) => { e.preventDefault(); over(false); const file = e.dataTransfer?.files?.[0]; if (file) run(file); });
   input.addEventListener('change', () => { if (input.files[0]) run(input.files[0]); input.value = ''; });
-  const nameOf = (cs) => (cs === S.feat ? S.featName || cs.index.name : cs.index.name);
+  const nameOf = (cs) => channelName(cs);
 
   async function run(file) {
     const id = ++runId;
@@ -1219,12 +1318,13 @@ function checkView() {
       shaLine(sha)));
     again.hidden = false;
   }
-  const z = zhengBlock(() => S.feat || S.own, { size: 's', title: isLanding() ? 'The mirror, checked in this browser' : 'This channel, checked in this browser', gloss: false });
+  const z = zhengBlock(() => (vc.own ? S.feat || S.own : vc.cs() || null), { size: 's', title: vc.own && isLanding() ? 'The mirror, checked in this browser' : 'This channel, checked in this browser', gloss: false });
   const el = h('section', { class: 'checkfile' },
     h('div', { class: 'cf-head' }, h('h1', {}, 'Is this the file they released?'),
-      h('p', { class: 'lede' }, 'Drop a file you already have. Your browser computes its SHA-256 and looks for it in every release this channel recorded. The file never leaves your device.')),
+      h('p', { class: 'lede' }, 'Drop a file you already have. Your browser computes its SHA-256 and looks for it in every release this channel recorded. The file never leaves your device.'),
+      vc.own ? null : h('p', { class: 'via' }, h('strong', {}, `Channel ${vc.channel}`), viaName, '. Shown inside Unswappable’s page, checked in this browser. ', ownSiteLink(vc.channel, '/check'))),
     zone, input, z.el);
-  return { el, update() { z.update(); setTitle('Check a file on Unswappable'); }, destroy() { stroke?.destroy(); z.destroy(); } };
+  return { el, update() { z.update(); const cs = vc.own ? null : vc.cs(); if (cs && viaName.textContent !== (channelName(cs) ? `, ${channelName(cs)}` : '')) viaName.textContent = channelName(cs) ? `, ${channelName(cs)}` : ''; setTitle(vc.own ? 'Check a file on Unswappable' : `Check a file · channel ${vc.channel} on Unswappable`); }, destroy() { stroke?.destroy(); z.destroy(); } };
 }
 
 // ---------- How it works: the guarantees, each with its live proof, then the limits and the publisher's path ----------

@@ -226,6 +226,13 @@ code { font-family: var(--font-mono); font-size: 15px; }
 .rel-title { grid-column: 1 / span 8; }
 .rel-title h1 { margin-top: 8px; font-size: clamp(2.4rem, 4.4vw, 4rem); line-height: .98; letter-spacing: -0.028em; overflow-wrap: anywhere; }
 .rel-title .mirror { margin-top: 12px; padding: 8px 0 9px; font-size: 15px; max-width: none; }
+/* a featured channel shown inside this page: which channel it is, and its own site one link away */
+.via { margin-top: 10px; max-width: none !important; color: var(--ink-2); font-size: 15px; }
+.via strong { color: var(--ink); font-weight: 800; }
+.via a { color: var(--ink); font-weight: 800; }
+.rel-title .via + h1 { margin-top: 6px; }
+.hl-body .via { margin-top: 10px; }
+.cf-head .via { margin-top: 12px; }
 .rel-lead .yours { margin-top: 26px; }
 .rel-lead .yours > h2 { font-size: 20px; letter-spacing: -0.01em; }
 .rel-lead .file.big { margin-top: 10px; }
