@@ -421,7 +421,7 @@ function zhengBlock(getCs, { size = 'm', title = 'Checked in this browser', glos
 /** the announcement bar: Unswappable's own release, shipped through Unswappable, and where to get it */
 function announce() {
   const to = S.here.channel === PRODUCT_CHANNEL ? href(`/r/${OWN.version}`) : channelHref(PRODUCT_CHANNEL, `/r/${OWN.version}`);
-  return h('div', { class: 'announce' }, h('p', {}, h('span', { class: 'ann-k' }, 'New'), ' Unswappable now ships its own CLI through Unswappable · ', h('a', { href: to }, 'install it in one command', h('span', { 'aria-hidden': 'true' }, ' →'))));
+  return h('div', { class: 'announce' }, h('p', {}, h('span', { class: 'ann-k' }, 'New'), ' Our own CLI is published with Unswappable too. ', h('a', { href: to }, 'Install it in one command', h('span', { 'aria-hidden': 'true' }, ' →'))));
 }
 const TALK = 'https://github.com/iamdflame/unswappable/issues/new';
 /** the header's menus: [title, [[path or URL, name, one line], …]]; a URL opens outside this page */
@@ -674,11 +674,13 @@ function checkStrip(getCs, { label }) {
  * auto: on a wide screen and a fast line the stroke fills itself once the five checks have passed (nothing is saved);
  * elsewhere it waits for "Fill it now", which says what it costs.
  */
-function liveHero(getCs, { label, head, body, hold = false, auto = false, publish = false, shot = null }) {
+function liveHero(getCs, { label, head, body, hold = false, auto = false, publish = false, shot = null, statusOf = null }) {
   const strip = checkStrip(getCs, { label });
   // the landing shows the finished page (a real screenshot) instead of the live component; the live check is one click
-  // away, and the five live checks stay in the proof strip under the hero
+  // away. The line under the buttons says what this browser's own checks found (statusOf), so the first screen states
+  // the live result in words; the screenshot stays grey until they pass, and is itself a link to the live release.
   const also = shot ? h('a', { class: 'watch-also', href: '#/watch' }, 'Watch it check itself', h('span', { 'aria-hidden': 'true' }, ' →')) : null;
+  let shotLink = null;   // the screenshot, as a link to the same live release (set where the window is drawn)
   const cap = h('p', { class: 'fr-file' });
   const wrap = h('div', { class: 'hl-file' });
   const status = h('div', { class: 'dl-status hl-status', 'aria-live': 'polite' });
@@ -704,9 +706,9 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
     shot ? h('div', { class: 'hl-win' },
       h('figure', { class: 'win' },
         h('div', { class: 'win-bar', 'aria-hidden': 'true' }, h('span', { class: 'fr-dots' }, h('i'), h('i'), h('i')), h('span', { class: 'win-title' }, shot.title)),
-        h('span', { class: 'win-badge' }, 'Not checked in this browser'),
-        h('picture', {}, h('source', { media: '(max-width: 599px)', srcset: shot.phone.srcset, width: shot.phone.w, height: shot.phone.h }),
-          h('img', { class: 'win-shot', src: shot.desk.src, srcset: shot.desk.srcset, width: shot.desk.w, height: shot.desk.h, alt: shot.alt, decoding: 'async', fetchpriority: 'high' }))),
+        shotLink = h('a', { class: 'win-link', href: '#/watch', 'aria-label': 'Open this release and watch it check itself' },
+          h('picture', {}, h('source', { media: '(max-width: 599px)', srcset: shot.phone.srcset, width: shot.phone.w, height: shot.phone.h }),
+            h('img', { class: 'win-shot', src: shot.desk.src, srcset: shot.desk.srcset, width: shot.desk.w, height: shot.desk.h, alt: shot.alt, decoding: 'async', fetchpriority: 'high' })))),
       h('p', { class: 'win-cap' }, h('span', { class: 'win-note' }, `Screenshot of a real run, ${shot.taken}`), h('span', { 'aria-hidden': 'true' }, ' · '), also))
     : h('div', { class: 'hl-frame', 'aria-label': 'The release page, live in this browser' },
       h('div', { class: 'fr-bar', 'aria-hidden': 'true' }, h('span', { class: 'fr-dots' }, h('i'), h('i'), h('i')), h('span', { class: 'win-title' }, addr)),
@@ -718,7 +720,17 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
   const put = (node, t) => { if (node.textContent !== t) node.textContent = t; };
   // decided once, when the file is drawn: the line's promise (it fills by itself, or Fill it now) never changes after
   let target = null, held = hold, autoTried = false, autoMode = false;
-  for (const a of [watch, also].filter(Boolean)) a.addEventListener('click', (e) => {
+  // the live result in words, under the buttons, once the release is named: drawn only when it changes
+  const sayStatus = (s) => {
+    const k = s ? `${s.kind}|${s.text}` : '';
+    if (wait.dataset.k === k) return;
+    wait.dataset.k = k;
+    wait.classList.toggle('is-ok', s?.kind === 'ok');
+    clear(wait);
+    if (s) wait.append(...[s.kind === 'ok' ? svg(ICON.check) : null, h('span', {}, s.text), s.more ? ' ' : null, s.more ? link(s.more.to, { class: 'hl-more' }, s.more.label) : null].filter(Boolean));
+    retry.hidden = s?.kind !== 'lost';
+  };
+  for (const a of [watch, also, shotLink].filter(Boolean)) a.addEventListener('click', (e) => {
     if (target) return;                         // the release's own address by now: the browser follows it
     e.preventDefault();                         // hold the click here instead of changing the route
     if (getCs()?.error || S.own.error) return;  // nothing to open; the line under the button says why
@@ -780,11 +792,13 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
       target = releaseHref(cs, l.version, 'watch');
       watch.href = target;
       if (also) also.href = target;
+      if (shotLink) shotLink.href = target;
       watch.removeAttribute('aria-describedby');
       watch.classList.remove('waiting');
       put(wait, '');
       if (held) { held = false; location.assign(target); }
     }
+    if (target && !held && statusOf) sayStatus(statusOf());
     if (!target) {
       const bad = cs?.error ? cs : S.own.error ? S.own : null;
       if (bad) { held = false; put(wait, bad.split ? SPLIT : bad.unreachable ? NO_REACH : `The release could not be read: ${bad.error}`); retry.hidden = false; put(frLabel, bad.unreachable ? NO_REACH : 'This channel could not be checked.'); }
@@ -845,7 +859,16 @@ function landingView(r = {}) {
   // before the product channel has named the channel it features, the checks are the product channel's own, so a
   // failure there (X Layer out of reach) is visible in the hero instead of a blank
   const feat = () => S.feat || (S.own.error ? S.own : null);
-  const hero = liveHero(feat, { label: 'The mirror, checked in this browser', hold: !!r.watch, publish: true, shot: HERO_SHOT,
+  // the first screen's live result, in words (D3: a cold reader found no result in the first thirty seconds, because
+  // the five checks were stated only in the proof strip below the fold). "Checked" only once all five have passed here.
+  const heroStatus = () => {
+    const f = feat(), p = progressOf(f);
+    if (f?.error) return { kind: 'lost', text: 'X Layer didn’t answer your browser just now, so nothing here is marked checked.' };
+    if (f?.split || p.failed != null) return { kind: 'bad', text: `${p.passed} of 5 checks passed in your browser; one did not, so nothing here is marked checked.`, more: { to: '/how', label: 'See the checks' } };
+    if (p.passed === 5) return { kind: 'ok', text: 'Checked in your browser just now: 5 of 5 checks against the record on X Layer.', more: { to: '/how', label: 'What was checked' } };
+    return { kind: 'checking', text: 'Checking the latest release against its record on X Layer…' };
+  };
+  const hero = liveHero(feat, { label: 'The mirror, checked in this browser', hold: !!r.watch, publish: true, shot: HERO_SHOT, statusOf: heroStatus,
     head: [h('h1', {}, LANDING_H1)],
     body: [h('p', { class: 'lede' }, LANDING_LEDE)] });
   const T = proofTotals();
