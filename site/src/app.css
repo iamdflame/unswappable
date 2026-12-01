@@ -320,9 +320,54 @@ code { font-family: var(--font-mono); font-size: 13px; }
   .foot-cli, .foot-meta { grid-column: 1 / -1; }
 }
 
+/* ---------- round 3: waiting, out of reach, the receipt, the running line ---------- */
+/* the primary waits visibly until X Layer has named the release; a click is held, never sent elsewhere */
+.btn.primary.waiting { cursor: progress; background: oklch(0.17 0.01 60 / .62); box-shadow: none; }
+.btn.primary.waiting .tip { opacity: .7; }
+.hl-wait { margin-top: 12px; color: var(--ink-2); font-size: 15px; max-width: 56ch; }
+.hl-wait:empty { display: none; }
+.hl-act > .btn.sm { margin-top: 10px; }
+/* before X Layer names the file: a hairline where its stroke will be traced, not a stand-in stroke */
+.hl-file:empty { position: relative; }
+.hl-file:empty::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--rule); }
+.hl-cap:empty { min-height: calc(17px * 1.55); }
+.eyebrow { color: var(--ink-2); font-size: 15px; font-weight: 800; letter-spacing: .01em; }
+.mv-pub .eyebrow { margin-bottom: 10px; }
+.hl-head .eyebrow + h1 { margin-top: 8px; }
+.ch-title:empty { min-height: .98em; }
+/* a check that could not run: its stroke is a broken outline, its line plain ink, never amber */
+.zk.unreach .zt { color: var(--ink); }
+.zk.unreach .zn { color: var(--ink-2); text-decoration: underline dashed; text-underline-offset: 3px; }
+.zheng .tier.up { margin-top: 14px; }
+.tier.up { padding-left: 12px; border-left: 2px solid var(--ink-2); color: var(--ink); font-size: 15px; }
+.rel-side .tier.up { margin-top: 0; }
+.record .rv.lost { font-weight: 800; color: var(--ink); }
+.record .rx-also { margin-top: 10px; color: var(--ink-2); font-size: 15px; }
+.receipt { margin-top: 14px; border-top: 1px solid var(--rule); }
+.receipt summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 0; color: var(--ink); font-size: 15px; font-weight: 800; cursor: pointer; list-style: none; }
+.receipt summary::-webkit-details-marker { display: none; }
+.receipt summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 4px 0 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--dur-micro) var(--ease-out); }
+.receipt[open] summary::before { transform: rotate(45deg); }
+.rx-body { padding: 2px 0 6px; }
+.rx { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 14px; }
+.rx-row { display: contents; }
+.rx dt { color: var(--ink-2); }
+.rx dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.rx code { font-size: 13.5px; overflow-wrap: anywhere; word-break: break-all; }
+.rx .copy { margin-left: 8px; }
+.rx-note { display: block; color: var(--ink-2); }
+.rx code.groups { word-break: normal; }
+.rx-src, .rx-wait { margin-top: 10px; color: var(--ink-2); font-size: 14px; }
+.st.live .st-sub { font-variant-numeric: tabular-nums; }
+.st-save { color: var(--ink); }
+.st.lost strong::before { content: ""; display: inline-block; width: 3px; height: 17px; margin-right: 10px; background: repeating-linear-gradient(var(--ink-2) 0 3px, transparent 3px 5px); vertical-align: -2px; }
+.verdict.lost h2 { max-width: 20ch; }
+.how-proof.lost .pm { background: repeating-linear-gradient(var(--ink-2) 0 3px, transparent 3px 5px); }
+
 /* ---------- phone: composed for 390 px, the file's own stroke hangs like a scroll ---------- */
 @media (max-width: 599px) {
   body { font-size: 16px; }
+  .rel-body, .rel-files { display: contents; }
   .top-in { height: 64px; gap: 12px; }
   .brand { gap: 9px; }
   .brand .mark { width: 30px; height: 30px; }
@@ -335,7 +380,7 @@ code { font-family: var(--font-mono); font-size: 13px; }
   .menu-nav { position: absolute; right: 0; top: 54px; display: grid; min-width: 220px; padding: 8px; border-radius: 14px; background: var(--paper); box-shadow: 0 1px 2px oklch(0.25 0.02 60 / .08), 0 4px 8px oklch(0.25 0.02 60 / .06), 0 18px 36px -10px oklch(0.25 0.03 60 / .3); }
   .menu-nav a { padding: 13px 14px; font-weight: 800; color: var(--ink); }
 
-  .hero-live { --hv: 548px; grid-template-columns: 82px minmax(0, 1fr); grid-template-areas: "file head" "file cap" "file zheng" "act act"; column-gap: 14px; padding: 4px 20px 28px; }
+  .hero-live { --hv: 590px; grid-template-columns: 82px minmax(0, 1fr); grid-template-areas: "file head" "file cap" "file zheng" "act act"; column-gap: 14px; padding: 4px 20px 28px; }
   .hl-file { margin: 0 0 0 -6px; min-height: var(--hv); }
   .hl-cv { width: 88px; height: var(--hv); }
   .hl-head { padding-top: 2px; }
@@ -344,6 +389,7 @@ code { font-family: var(--font-mono); font-size: 13px; }
   .hl-head .mirror { font-size: 14px; }
   .ch-title { font-size: clamp(27px, 7.8vw, 32px) !important; }
   .hl-cap { margin-top: 12px; display: grid; gap: 2px; font-size: 14px; line-height: 1.4; }
+  .hl-cap:empty { min-height: 62px; }
   .hl-cap strong { font-size: 15px; }
   .zheng-hero { --zs: 70px; padding-top: 14px; grid-template-columns: 1fr; row-gap: 8px; }
   .zheng-hero .ztitle { font-size: 15px; }

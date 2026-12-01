@@ -39,9 +39,13 @@ export class Zheng {
     this.cv.width = Math.round(r.width * dpr); this.cv.height = Math.round(r.height * dpr);
     this.dpr = dpr; this.draw();
   }
-  /** passed: how many strokes, in stroke order, have their check returned; failed: the stroke whose check did not pass */
-  set(passed, failed = null, { animate = true } = {}) {
+  /**
+   * passed: how many strokes, in stroke order, have their check returned; failed: the stroke whose check did not pass;
+   * stalled: the stroke whose check could not run (X Layer out of reach), drawn as a broken outline, not as a refusal
+   */
+  set(passed, failed = null, { animate = true, stalled = null } = {}) {
     if (failed !== this.failed) this.failed = failed;
+    this.stalled = stalled;
     if (passed !== this.target) {
       this.target = passed;
       for (let j = passed; j < 5; j++) this.fill[j] = 0;
@@ -99,9 +103,11 @@ export class Zheng {
       }
       // 双钩: the traced outline stays, hairline grey until inked, amber where a check did not pass
       g.lineJoin = 'round';
-      g.lineWidth = ((this.failed === j ? 2 : 1.15) * dpr) / s;
-      g.strokeStyle = this.failed === j ? css('refuse') : f >= 1 ? css('ink') : css('trace');
+      g.lineWidth = ((this.failed === j ? 2 : this.stalled === j ? 1.6 : 1.15) * dpr) / s;
+      g.strokeStyle = this.failed === j ? css('refuse') : this.stalled === j ? css('ink2') : f >= 1 ? css('ink') : css('trace');
+      if (this.stalled === j) g.setLineDash([(7 * dpr) / s, (5 * dpr) / s]);
       g.stroke(p);
+      g.setLineDash([]);
     });
     g.setTransform(1, 0, 0, 1, 0, 0);
   }

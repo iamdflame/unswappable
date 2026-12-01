@@ -2,7 +2,7 @@
 
 Real inputs only. Every release here was produced by someone else (OKX's `onchainos` CLI, mirrored as an independent channel, not affiliated with OKX), and every result is checked against something we don't control: the SHA-256 values OKX publishes in its own `checksums.txt`, and the digest GitHub computes for each release asset. This page is generated from the raw logs next to it by `node tools/proof-table.mjs`.
 
-**So far:** 2 release(s) published, 0 refused; 32 of 32 file(s) downloaded back through TapeRelay byte-identical to GitHub's own SHA-256; 0 failed block request(s) out of 405 block(s).
+**So far:** 2 release(s) published, 0 refused. 32 of 32 file download(s) through TapeRelay came back byte-identical to GitHub's own SHA-256. 0 failed block request(s) in 405 block(s). 0 miss(es), all listed below.
 
 ## 1. Publishing: every file must equal the publisher's own SHA-256 before anything is recorded
 
@@ -15,12 +15,15 @@ Real inputs only. Every release here was produced by someone else (OKX's `onchai
 
 ## 2. Downloading: what a visitor gets
 
-`tools/proof-downloads.mjs` downloads every file of every release the way the release page does: each 1 MiB TapeRelay block is re-hashed on arrival, and the whole file is checked against the X Layer record. It then compares the bytes with the SHA-256 GitHub publishes for that asset, fetched fresh from api.github.com. Raw log: [downloads.jsonl](downloads.jsonl).
+`tools/proof-downloads.mjs` downloads files the way the release page does: each 1 MiB TapeRelay block is re-hashed on arrival, and the whole file is checked against the X Layer record. It then compares the bytes with the SHA-256 GitHub publishes for that asset, fetched fresh from api.github.com. Raw log: [downloads.jsonl](downloads.jsonl).
+
+**Every file of every release:**
 
 | Release | Checked on | Files | Byte-identical to GitHub's SHA-256 | Size | Blocks | Failed block requests | Served by |
 |---|---|---|---|---|---|---|---|
 | v4.6.12 | 2026-12-01 | 16 | 16/16 | 190.4 MB | 202 | 0 | relay1 ×202 |
 | v4.6.13 | 2026-12-01 | 16 | 16/16 | 194.1 MB | 203 | 0 | relay1 ×203 |
+
 
 ## 3. A node that lies
 
@@ -28,7 +31,7 @@ Real inputs only. Every release here was produced by someone else (OKX's `onchai
 
 ## Misses and limits
 
-- **No misses yet**, in a small sample: 2 release(s) from one publisher. A refused release, a mismatched file or a failed block request will appear in the tables above as it happens. Nothing is removed from the raw logs.
-- **One node did all the serving:** relay1 ×405. The downloader asks nodes in order and the first one answered every time, so these runs did not exercise the fallback. The tamper demo does.
+- **No misses yet**, in a small sample: 2 release(s) from one publisher. A refused release, a mismatched file, an unreadable channel or a failed block request will appear here as it happens. Nothing is removed from the raw logs.
+- **Who served the blocks:** relay1 ×405. The downloader asks nodes in order and moves on only when one fails, so the fallback shows up here only when a node is down. The tamper demo exercises it on purpose.
 - **TapeRelay is in its test period:** five nodes, all run by the TapeOut team.
 - **A match means the file is the one the publisher published**, not that the software is safe.

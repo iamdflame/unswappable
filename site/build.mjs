@@ -22,6 +22,8 @@ const r = await build({
 const { zhengMarkSvg } = await import(new URL('./src/zheng.mjs', import.meta.url));
 await writeFile(join(dist, 'index.html'), (await readFile(join(root, 'index.html'), 'utf8')).replace('<!--MARK-->', zhengMarkSvg({ cls: 'mark' })));
 await copyFile(join(root, 'src/app.css'), join(dist, 'app.css'));
+// the link-preview card (index.html's og:image), rendered from scratch/og/og.html; crawlers read it from the gateway tier
+await copyFile(join(root, 'og.jpg'), join(dist, 'og.jpg'));
 
 function oklchHex(L, C, hue) {
   const t = (hue * Math.PI) / 180, a = C * Math.cos(t), b = C * Math.sin(t);
@@ -54,7 +56,7 @@ for (const f of wanted) { const b = await readFile(join(dist, 'ink', f)); rows.p
 for (const { f, n, sha } of rows.filter((x) => !x.ink)) console.log(`${f.padEnd(24)} ${String(n).padStart(8)} B  sha256 ${sha}…  ${Math.ceil(n / 24000)} chunk(s)`);
 const inks = rows.filter((x) => x.ink);
 const sum = (xs) => xs.reduce((a, x) => a + x.n, 0);
-const page = sum(rows.filter((x) => !x.ink));
+const page = sum(rows.filter((x) => !x.ink && x.f !== 'og.jpg'));   // og.jpg is for link previews; the page never loads it
 console.log(`ink/*.jpg                ${String(sum(inks)).padStart(8)} B  in ${inks.length} files, loaded only when a stroke needs one`);
 console.log(`page without masks ${(page / 1024).toFixed(1)} KB (budget ~300 KB); all files ${(sum(rows) / 1024).toFixed(1)} KB (budget ~1.2 MB); ${rows.reduce((a, x) => a + Math.ceil(x.n / 24000), 0)} chunks on X Layer`);
 const inputs = Object.entries(r.metafile.inputs).sort((a, b) => b[1].bytes - a[1].bytes).slice(0, 6).map(([k, v]) => `${k.replace(/^.*node_modules\//, '')} ${(v.bytes / 1024).toFixed(0)}KB`);

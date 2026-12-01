@@ -3,24 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Unswappable</title>
+<title>Unswappable: releases nobody can swap</title>
 <meta name="description" content="Software releases nobody can swap: download pages and files on TapeOut, each release recorded on X Layer, every download checked in your browser before it is saved. No wallet needed.">
 <meta name="theme-color" content="#f7f6f2">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Unswappable">
+<meta property="og:title" content="Unswappable: releases nobody can swap">
+<meta property="og:description" content="Download pages and files on TapeOut. Your browser checks every block against the record on X Layer before it saves. No wallet.">
+<meta property="og:image" content="https://1419-2-265-open.tapekit.org/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Releases nobody can swap. An ink stroke over a row of block ticks.">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/alegreya-sans-800.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/alegreya-sans-500.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+<!-- The landing's first screen, word for word as app.js draws it, so the page says what it is before any script runs
+     and nothing in it changes when the script takes over: only the live parts (the file, the checks, the button's
+     destination) fill in as X Layer answers. Other routes replace it as soon as app.js starts. -->
 <div id="app">
-  <header class="top"><div class="top-in"><a class="brand" href="/" aria-label="Unswappable, home"><!--MARK--><span class="word">Unswappable</span></a></div></header>
-  <main id="main">
-    <section class="rel-wait">
-      <h1>Releases nobody can swap.</h1>
-      <p class="lede">Reading this channel on X Layer. Each release is recorded there by the publisher’s own circuit, and every download is checked block by block in your browser before it is saved. No wallet needed.</p>
-      <noscript><p class="lede">This page checks releases in your browser and needs JavaScript. Without it, nothing here is checked.</p></noscript>
+  <header class="top"><a class="skip" href="#main">Skip to content</a><div class="top-in"><a href="#/" class="brand" aria-label="Unswappable, home"><!--MARK--><span class="word">Unswappable</span></a><nav class="nav" aria-label="Main"><a href="#/check">Check a file</a><a href="#/how">How it works</a><a href="https://github.com/iamdflame/unswappable" target="_blank" rel="noopener" class="nav-src">Source<svg class="ext" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5h5v5M9.2 2.8 2.8 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></a></nav><details class="menu"><summary aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h16M4 15.5h11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></summary><nav class="menu-nav" aria-label="Main"><a href="#/check">Check a file</a><a href="#/how">How it works</a><a href="https://github.com/iamdflame/unswappable" target="_blank" rel="noopener" class="nav-src">Source<svg class="ext" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5h5v5M9.2 2.8 2.8 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></a></nav></details></div></header>
+  <main id="main" tabindex="-1"><div class="view"><div class="home"><div class="landing">
+    <section class="hero-live">
+      <p class="hl-cap"></p>
+      <div class="hl-file"></div>
+      <div class="hl-head"><h1>Releases nobody can swap.</h1><p class="lede">For software publishers and everyone who downloads their files. Each release is recorded on X Layer, and your browser checks every block against that record before it saves anything. No wallet needed.</p></div>
+      <div class="hl-act"><div class="cta"><a class="btn primary waiting" href="#/watch" aria-describedby="hl-wait"><svg class="tip" viewBox="0 0 14 22" aria-hidden="true"><path d="M7.4.9c2.9.2 4.6 2.8 4.4 6.1-.3 4-2.7 8.4-5.3 14C4.6 15.6 2.3 11.1 2.4 7c.1-3.5 2-6.3 5-6.1z" fill="currentColor"/></svg><span>Watch a release check itself</span></a><a href="#/check" class="btn ghost">Check a file</a></div><p class="hl-wait" id="hl-wait" aria-live="polite">Reading the release on X Layer…</p><noscript><p class="hl-wait">This page checks releases in your browser and needs JavaScript. Without it, nothing here is checked.</p></noscript></div>
+      <section class="zheng zheng-hero" aria-live="polite"><div class="zg"><canvas class="zheng-cv"></canvas><span class="sr">正</span></div><div class="zb"><h2 class="ztitle">The mirror, checked in this browser</h2><ol class="zl"><li class="zk wait next"><span class="zn" aria-hidden="true">1</span><span class="zt">Channel resolved on X Layer</span><span class="zs sr"> (waiting)</span><span class="zp"></span></li><li class="zk wait"><span class="zn" aria-hidden="true">2</span><span class="zt">Index matches its hash</span><span class="zs sr"> (waiting)</span><span class="zp"></span></li><li class="zk wait"><span class="zn" aria-hidden="true">3</span><span class="zt">Release files match</span><span class="zs sr"> (waiting)</span><span class="zp"></span></li><li class="zk wait"><span class="zn" aria-hidden="true">4</span><span class="zt">History is one chain</span><span class="zs sr"> (waiting)</span><span class="zp"></span></li><li class="zk wait"><span class="zn" aria-hidden="true">5</span><span class="zt">OKX and dRPC agree</span><span class="zs sr"> (waiting)</span><span class="zp"></span></li></ol><p class="zwhen">Reading the channel on X Layer…</p><p class="zgloss"><span lang="zh-Hans" class="han-inline">正</span> (zhèng) is written in five strokes, one per check: the Chinese tally of five, and the first character of <span lang="zh-Hans" class="han-inline nowrap">正版</span>, a genuine copy.</p></div></section>
     </section>
-  </main>
+  </div></div></div></main>
 </div>
 <script type="module" src="/app.js"></script>
 </body>

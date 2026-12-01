@@ -6,17 +6,28 @@
 // (site/src/ink.mjs); the five channel checks write 正 (site/src/zheng.mjs).
 // Routes live in the hash (#/r/<version>, #/check, #/how): TapeKit serves only the site's root to a first visit, and a
 // path such as /r/v4.6.13 reads as a file name there.
+// Two kinds of failure read differently: a check that could not run (X Layer or TapeRelay out of reach) says "can't
+// check right now" and marks nothing checked; only a check that ran and found a mismatch says "did not check out".
 import { createClient, downloadBlob, parseManifest } from '@taperelay/client';
 import { makeKernel, openChannel, readIndex, readRelease, checkRecord, checkChain, operatorsAgree } from '../../src/shared/channel.mjs';
 import { downloadVerified, sha256HexOf } from '../../src/shared/download.mjs';
-import { explorerTx, explorerBlock, explorerAddress, OPERATORS, INDEX_PATH } from '../../src/shared/config.mjs';
+import { explorerTx, explorerBlock, explorerAddress, okxExplorerTx, OPERATORS, INDEX_PATH, SITE_REGISTRY } from '../../src/shared/config.mjs';
 import { h, clear, fmtBytes, fmtDay, fmtWhen, fmtClock, fmtN, plural, hexGroups, shortHash, copyText, renderNotes, svg } from './dom.mjs';
 import { detectDevice, suggest } from './platform.mjs';
 import { Stroke, strokeOf, blocksOf, exactJoints } from './ink.mjs';
 import { Zheng, zhengMarkSvg } from './zheng.mjs';
+import { unreachable, reasonOf, boundFetch, lineConcurrency } from './net.mjs';
+import { readReceipt } from './receipt.mjs';
 
 const REPO_URL = 'https://github.com/iamdflame/unswappable';
 const PROOF_URL = 'https://github.com/iamdflame/unswappable/blob/main/proof/cases.jsonl';
+// The product's own channel (README, "Addresses"): its home is the landing, rendered at once, before X Layer answers.
+// Any other channel's home is that channel's own page.
+const PRODUCT_CHANNEL = '1419.2.265';
+// What the product is and whom it is for: the same words are in index.html, so the first paint never changes them
+const LANDING_H1 = 'Releases nobody can swap.';
+const LANDING_LEDE = 'For software publishers and everyone who downloads their files. Each release is recorded on X Layer, and your browser checks every block against that record before it saves anything. No wallet needed.';
+const NO_REACH = 'Can’t reach X Layer right now, so nothing here is marked checked.';
 const app = document.getElementById('app');
 const OPS = OPERATORS.map((o) => o.name).join(' and ');
 const mq = (q) => { try { return matchMedia(q); } catch { return { matches: false, addEventListener() {} }; } };
@@ -42,9 +53,11 @@ function where() {
 }
 
 // ---------- state ----------
-const chState = (channel) => ({ channel, kernel: null, ch: null, index: null, indexFile: null, releases: new Map(), records: new Map(), checks: [], error: null, agree: null, chain: null, finished: false, waiters: [] });
+const chState = (channel) => ({ channel, kernel: null, ch: null, index: null, indexFile: null, releases: new Map(), records: new Map(), receipts: new Map(), checks: [], error: null, unreachable: false, agree: null, chain: null, finished: false, waiters: [] });
 const S = { here: where(), device: undefined, own: null, feat: null, featName: null };
 S.own = chState(S.here.channel);
+/** the landing is decided by the address alone, so its structure is drawn at once and never swapped while loading */
+const isLanding = () => S.here.channel === PRODUCT_CHANNEL || !!S.here.feature;
 
 let view = null, queued = false;
 function changed() {
@@ -61,29 +74,33 @@ const when = (cs, test) => new Promise((resolve) => { if (test()) resolve(); els
 // The checks, exactly as the CLI's verify runs them: resolve, index, every release file, the hash chain, two operators.
 async function runChecks(cs) {
   const add = (id) => { const c = { id, state: 'run', detail: '', at: 0 }; cs.checks.push(c); changed(); return c; };
-  const done = (c, ok, detail = '') => { c.state = ok ? 'ok' : 'bad'; c.detail = detail; c.at = Date.now(); changed(); };
+  // 'ok' passed; 'bad' ran and found a mismatch; 'unreach' could not run because X Layer did not answer
+  const done = (c, ok, detail = '', stalled = false) => { c.state = ok ? 'ok' : stalled ? 'unreach' : 'bad'; c.detail = detail; c.at = Date.now(); changed(); };
+  const stop = (c, e) => { const u = unreachable(e); done(c, false, reasonOf(e), u); cs.error = reasonOf(e); cs.unreachable = u; changed(); };
   if (!cs.channel) { cs.error = 'This page does not know which channel to show. Open it at a channel address such as https://12-2-265.tapekit.org/.'; changed(); return; }
   cs.kernel = makeKernel();
   const c1 = add('resolve');
   try {
     cs.ch = await openChannel(cs.kernel, cs.channel);
     done(c1, true, `container ${cs.ch.container}, held by ${cs.ch.holder || 'unknown'}, block ${fmtN(cs.ch.block)}`);
-  } catch (e) { done(c1, false, e.message); cs.error = e.message; changed(); return; }
+  } catch (e) { stop(c1, e); return; }
   const c2 = add('index');
   try {
     const r = await readIndex(cs.kernel, cs.ch);
     cs.index = r.index; cs.indexFile = r.file;
     done(c2, r.problems.length === 0, r.problems.length ? r.problems.join('; ') : `${plural(cs.index.releases.length, 'release')} in ${INDEX_PATH}`);
-  } catch (e) { done(c2, false, e.message); cs.error = e.message; changed(); return; }
+  } catch (e) { stop(c2, e); return; }
   cs.onIndex?.();
   const c3 = add('releases');
-  const bad = [];
+  const bad = [], lost = [];
   for (const entry of cs.index.releases) {
     try { const r = await readRelease(cs.kernel, cs.ch, entry); if (r.problems.length) bad.push(`${entry.version}: ${r.problems.join('; ')}`); else cs.releases.set(entry.version, { entry, release: r.release, file: r.file }); }
-    catch (e) { bad.push(`${entry.version}: ${e.message}`); }
+    catch (e) { (unreachable(e) ? lost : bad).push(`${entry.version}: ${reasonOf(e)}`); }
     changed();
   }
-  done(c3, bad.length === 0, bad.length ? bad.join('; ') : `${cs.releases.size} checked`);
+  // a record that could not be read is not a record that failed: the checks stop there, and nothing after is claimed
+  if (!bad.length && lost.length) { done(c3, false, lost.join('; '), true); cs.error = lost.join('; '); cs.unreachable = true; changed(); return; }
+  done(c3, bad.length === 0, bad.length ? [...bad, ...lost].join('; ') : `${cs.releases.size} checked`);
   const c4 = add('chain');
   cs.chain = checkChain(cs.index.releases, new Map([...cs.releases].map(([v, x]) => [v, x.release])));
   done(c4, cs.chain.length === 0, cs.chain.length ? cs.chain.join('; ') : 'each release names the one before it');
@@ -91,8 +108,12 @@ async function runChecks(cs) {
   try {
     const latest = latestEntry(cs);
     cs.agree = await operatorsAgree(cs.ch.container, [INDEX_PATH, ...(latest ? [latest.path] : [])]);
-    done(c5, cs.agree.ok, cs.agree.ok ? `same SHA-256 from both at block ${fmtN(cs.agree.block)}` : cs.agree.rows.filter((r) => !r.ok).map((r) => r.path).join(', '));
-  } catch (e) { done(c5, false, e.message); }
+    // an operator that did not answer is "can't check right now"; two answers that differ is a real disagreement
+    const failing = cs.agree.rows.filter((r) => !r.ok);
+    const silent = failing.length > 0 && failing.every((r) => r.per.some((p) => p.error));
+    if (silent) { cs.unreachable = true; cs.error = failing.flatMap((r) => r.per.filter((p) => p.error).map((p) => `${p.operator}: ${p.error}`)).join('; '); }
+    done(c5, cs.agree.ok, cs.agree.ok ? `same SHA-256 from both at block ${fmtN(cs.agree.block)}` : silent ? cs.error : failing.map((r) => r.path).join(', '), silent);
+  } catch (e) { stop(c5, e); return; }
   cs.finished = true;
   changed();
 }
@@ -100,15 +121,39 @@ async function runChecks(cs) {
 const latestEntry = (cs) => (cs?.index?.releases?.length ? [...cs.index.releases].sort((a, b) => b.block - a.block)[0] : null);
 const checkOf = (cs, id) => cs?.checks.find((c) => c.id === id) || null;
 
-/** The X Layer transaction a release names: receipt, block, FileSet log and "never rewritten since" (checkRecord) */
-function recordOf(cs, version) {
+/**
+ * The X Layer transaction a release names: receipt, block, FileSet log and "never rewritten since" (checkRecord).
+ * A check that returned problems did not check out; a check that threw could not run (no answer from X Layer), and is
+ * kept apart as `unreachable` so the page says "can't check right now" and asks again before any download.
+ */
+function recordOf(cs, version, { fresh = false } = {}) {
+  if (fresh && cs.records.get(version)?.result?.unreachable) cs.records.delete(version);
   if (cs.records.has(version)) return cs.records.get(version);
   const x = cs.releases.get(version);
-  if (!x) return null;
-  const p = checkRecord({ container: cs.ch.container, entry: x.entry, file: x.file }).catch((e) => ({ ok: false, problems: [e.message] }));
-  p.then((r) => { p.result = r; changed(); });
+  if (!x || !cs.ch) return null;
+  const p = checkRecord({ container: cs.ch.container, entry: x.entry, file: x.file })
+    .then((r) => ({ ...r, at: Date.now() }), (e) => ({ ok: false, unreachable: true, problems: [reasonOf(e)], at: Date.now() }));
+  p.then((r) => {
+    p.result = r; changed();
+    // the same receipt, decoded for display only, once the check has passed
+    if (r.ok && !cs.receipts.has(version)) {
+      const q = readReceipt({ tx: r.tx }).catch((e) => ({ error: reasonOf(e) }));
+      q.then((v) => { q.result = v; changed(); });
+      cs.receipts.set(version, q);
+    }
+  });
   cs.records.set(version, p);
   return p;
+}
+
+/** Before any file of a release is handed over, its X Layer record must have checked out in this browser */
+async function recordGate(cs, version) {
+  let p = recordOf(cs, version);
+  if (!p) throw Object.assign(new Error('this release’s record was not read'), { code: 'record-unreachable' });
+  let r = await p;
+  if (r.unreachable) { p = recordOf(cs, version, { fresh: true }); r = await p; }   // ask X Layer once more
+  if (r.ok) return r;
+  throw Object.assign(new Error((r.problems || []).join('; ')), { code: r.unreachable ? 'record-unreachable' : 'record-bad' });
 }
 
 function startFeatured(channel, name) {
@@ -129,11 +174,15 @@ function currentPath() {
 }
 function route() {
   const p = currentPath();
-  // /r/<version>/download opens a release with its download button focused (versions cannot contain a slash)
-  const m = /^\/r\/([^/]+)(\/download)?$/.exec(p);
-  if (m) return { view: 'release', version: m[1], focus: !!m[2], key: `/r/${m[1]}` };
+  // /r/<version>/download opens a release with its download button focused; /r/<version>/watch also starts the checked
+  // download of its suggested file, without saving it unless asked (versions cannot contain a slash)
+  const m = /^\/r\/([^/]+)(?:\/(download|watch))?$/.exec(p);
+  if (m) return { view: 'release', version: m[1], focus: m[2] || null, key: `/r/${m[1]}` };
   if (p === '/check') return { view: 'check', key: p };
   if (p === '/how') return { view: 'how', key: p };
+  // /watch: the home's primary action, taken before X Layer had named the release (index.html links here, so a click
+  // made before this script ran is kept); the home opens the latest release as soon as it is known
+  if (p === '/watch') return { view: 'home', key: '/', watch: true };
   return { view: 'home', key: '/' };
 }
 const href = (path) => `#${path.split('/').map((s) => encodeURIComponent(s)).join('/')}`;
@@ -147,7 +196,11 @@ function channelHref(channel, hashPath = '/') {
   qs.set('channel', channel); qs.delete('feature');
   return `/?${qs}#${hashPath}`;
 }
-const releaseHref = (cs, v, focus = false) => (cs === S.own ? href(`/r/${v}${focus ? '/download' : ''}`) : channelHref(cs.channel, `/r/${encodeURIComponent(v)}${focus ? '/download' : ''}`));
+/** a release page; focus: null, 'download' (its download button focused) or 'watch' (its check starts on arrival) */
+const releaseHref = (cs, v, focus = null) => {
+  const tail = focus === true || focus === 'download' ? '/download' : focus === 'watch' ? '/watch' : '';
+  return cs === S.own ? href(`/r/${v}${tail}`) : channelHref(cs.channel, `/r/${encodeURIComponent(v)}${tail}`);
+};
 
 // ---------- small pieces ----------
 const markSvg = (cls = 'mark') => svg(zhengMarkSvg({ cls }));
@@ -189,33 +242,40 @@ function progressOf(cs) {
   let passed = 0;
   while (passed < 5 && rows[passed].state === 'ok') passed++;
   const failed = rows.findIndex((r) => r.state === 'bad');
-  return { rows, passed, failed: failed >= 0 ? failed : null };
+  const stalled = rows.findIndex((r) => r.state === 'unreach');
+  return { rows, passed, failed: failed >= 0 ? failed : null, stalled: stalled >= 0 ? stalled : null, unreachable: !!cs?.unreachable };
 }
 
 /** 正 and its five checks: each check writes one stroke, in stroke order, once it has returned */
-function zhengBlock(getCs, { size = 'm', title = 'Checked in this browser', gloss = true } = {}) {
+function zhengBlock(getCs, { size = 'm', title = 'Checked in this browser', gloss = true, tier = true } = {}) {
   const cv = h('canvas', { class: 'zheng-cv' });
   const items = CHECK_IDS.map((id, i) => h('li', { class: 'zk wait' }, h('span', { class: 'zn', 'aria-hidden': 'true' }, String(i + 1)), h('span', { class: 'zt' }, CHECK_NAMES[id]), h('span', { class: 'zs sr' }, ' (waiting)'), h('span', { class: 'zp' })));
   const when = h('p', { class: 'zwhen' });
   const el = h('section', { class: `zheng zheng-${size}`, 'aria-live': 'polite' },
     h('div', { class: 'zg' }, cv, h('span', { class: 'sr' }, '正')),
     h('div', { class: 'zb' }, title ? h('h2', { class: 'ztitle' }, title) : null, h('ol', { class: 'zl' }, items), when,
+      tier ? gatewayNote() : null,
       gloss ? h('p', { class: 'zgloss' }, h('span', { lang: 'zh-Hans', class: 'han-inline' }, '正'), ' (zhèng) is written in five strokes, one per check: the Chinese tally of five, and the first character of ', h('span', { lang: 'zh-Hans', class: 'han-inline nowrap' }, '正版'), ', a genuine copy.') : null));
   const z = new Zheng(cv);
   let shown = -1;
   const update = () => {
     const cs = getCs(), p = progressOf(cs);
-    z.set(p.passed, p.failed, { animate: shown >= 0 });
+    z.set(p.passed, p.failed, { animate: shown >= 0, stalled: p.stalled });
     shown = p.passed;
     p.rows.forEach((r, i) => {
-      const li = items[i], cls = `zk ${r.state}${i === p.passed && r.state !== 'bad' ? ' next' : ''}`;
+      const li = items[i], cls = `zk ${r.state}${i === p.passed && r.state !== 'bad' && r.state !== 'unreach' ? ' next' : ''}`;
       if (li.className !== cls) li.className = cls;
-      li.querySelector('.zs').textContent = r.state === 'ok' ? ' (passed)' : r.state === 'bad' ? ' (did not pass)' : ' (waiting)';
-      const want = r.state === 'ok' ? proofOf(cs, r.id) : r.state === 'bad' ? `did not pass: ${r.detail}` : '';
+      li.querySelector('.zs').textContent = r.state === 'ok' ? ' (passed)' : r.state === 'bad' ? ' (did not pass)' : r.state === 'unreach' ? ' (could not check right now)' : ' (waiting)';
+      const want = r.state === 'ok' ? proofOf(cs, r.id) : r.state === 'bad' ? `did not pass: ${r.detail}` : r.state === 'unreach' ? `X Layer did not answer: ${r.detail}` : '';
       const zp = li.querySelector('.zp');
       if (zp.textContent !== want) zp.textContent = want;
     });
-    const t = !cs ? '' : p.failed != null ? 'One check did not pass, so nothing on this page is shown as checked.' : p.passed === 5 && cs.agree ? `All five at ${fmtClock(p.rows[4].at)}, against X Layer block ${fmtN(cs.agree.block)}.` : `Checking channel ${cs.channel} through ${OPS}…`;
+    const t = !cs ? 'Reading the channel on X Layer…'
+      : p.failed != null ? 'One check did not pass, so nothing on this page is shown as checked.'
+      : p.stalled != null || (cs.error && cs.unreachable) ? NO_REACH
+      : cs.error ? `The checks stopped: ${cs.error}`
+      : p.passed === 5 && cs.agree ? `All five at ${fmtClock(p.rows[4].at)}, against X Layer block ${fmtN(cs.agree.block)}.`
+      : `Checking channel ${cs.channel} through ${OPS}…`;
     if (when.textContent !== t) when.textContent = t;
   };
   return { el, update, destroy: () => z.destroy() };
@@ -223,7 +283,7 @@ function zhengBlock(getCs, { size = 'm', title = 'Checked in this browser', glos
 
 // ---------- layout ----------
 function header(r) {
-  const landing = r.view === 'home' && !!S.feat;
+  const landing = r.view === 'home' && isLanding();
   const items = [...(landing ? [] : [['/', 'Releases']]), ['/check', 'Check a file'], ['/how', 'How it works']];
   const nav = (cls) => h('nav', { class: cls, 'aria-label': 'Main' }, items.map(([p, t]) => link(p, { 'aria-current': r.key === p ? 'page' : null }, t)), h('a', { href: REPO_URL, target: '_blank', rel: 'noopener', class: 'nav-src' }, 'Source', extSvg()));
   return h('header', { class: 'top' },
@@ -234,12 +294,16 @@ function header(r) {
       h('details', { class: 'menu' }, h('summary', { 'aria-label': 'Menu' }, svg('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h16M4 15.5h11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>')), nav('menu-nav'))));
 }
 
+const GATEWAY_TEXT = 'You opened TapeKit’s gateway tier (used by in-app and some private browsers): the page’s own files were checked by the gateway, not by your browser. The checks on this page still ran here; to rule out the gateway, open this address in a normal browser window, or run the command at the foot of this page.';
 function tierNote() {
   const t = S.here.tier;
   if (t === 'browser') return h('p', { class: 'tier ok' }, 'This page’s own files were also checked against X Layer by TapeKit in your browser before it ran.');
-  if (t === 'gateway') return h('p', { class: 'tier warn' }, 'You opened TapeKit’s gateway tier (used by in-app and some private browsers): the page’s own files were checked by the gateway, not by your browser. The checks on this page still ran here; to rule out the gateway, open this address in a normal browser window, or run the command above.');
+  if (t === 'gateway') return h('p', { class: 'tier warn' }, GATEWAY_TEXT.replace('the command at the foot of this page', 'the command above'));
+  if (t === 'loading') return h('p', { class: 'tier warn' }, 'This browser could not confirm that TapeKit checked this page’s own files before it ran. The checks on this page ran in your browser; to rule out the page itself, run the command above.');
   return h('p', { class: 'tier warn' }, 'This copy of the page is not served by TapeKit, so its own code was not checked against X Layer. The checks on this page ran in your browser; to rule out the page itself, run the command above.');
 }
+/** on the gateway tier the note also stands beside the checks, where a visitor reads them, not only in the footer */
+const gatewayNote = () => (S.here.tier === 'gateway' ? h('p', { class: 'tier warn up' }, h('strong', {}, 'Gateway tier. '), GATEWAY_TEXT.replace(/^You opened TapeKit’s gateway tier \(used by in-app and some private browsers\): /, 'You opened this page through TapeKit’s gateway (in-app and some private browsers do): ')) : null);
 
 function footer() {
   const cmd = `git clone ${REPO_URL} && cd unswappable && npm install && node bin/unswappable.mjs verify ${S.here.channel || '<channel>'}`;
@@ -264,12 +328,14 @@ function render() {
   view.update();
 }
 function makeView(r) {
-  const make = () => (fatal() ? errorView() : r.view === 'release' ? releaseView(r.version, r.focus) : r.view === 'check' ? checkView() : r.view === 'how' ? howView() : homeView());
-  let inner = make(), wasFatal = fatal();
+  // the landing keeps its structure whatever X Layer answers: its hero says what went wrong in place
+  const isFatal = () => fatal() && !(r.view === 'home' && isLanding());
+  const make = () => (isFatal() ? errorView() : r.view === 'release' ? releaseView(r.version, r.focus) : r.view === 'check' ? checkView() : r.view === 'how' ? howView() : homeView(r));
+  let inner = make(), wasFatal = isFatal();
   const el = h('div', { class: 'view' }, inner.el);
   return {
     el,
-    update() { if (fatal() !== wasFatal) { inner.destroy?.(); inner = make(); wasFatal = fatal(); clear(el).append(inner.el); } inner.update(); },
+    update() { if (isFatal() !== wasFatal) { inner.destroy?.(); inner = make(); wasFatal = isFatal(); clear(el).append(inner.el); } inner.update(); },
     destroy() { inner.destroy?.(); },
   };
 }
@@ -278,36 +344,38 @@ const fatal = () => !!(S.own.error && !S.own.index);
 // ---------- the error state: 正 stops at the check that did not pass ----------
 function errorView() {
   const z = zhengBlock(() => S.own, { size: 'l', title: 'The checks that ran', gloss: false });
-  const why = h('p', { class: 'err-why' });
+  const h1 = h('h1', {}), why = h('p', { class: 'err-why' }), lede = h('p', { class: 'lede' });
   const el = h('section', { class: 'error-view' },
-    h('div', { class: 'err-copy' }, h('h1', {}, 'This channel could not be checked.'), why,
-      h('p', { class: 'lede' }, 'Nothing on this page is shown as checked. Try again in a minute. If it keeps failing, the channel may not exist, or X Layer’s operators may be out of reach from here.'),
+    h('div', { class: 'err-copy' }, h1, why, lede,
       h('div', { class: 'cta' }, h('button', { type: 'button', class: 'btn primary', onclick: () => location.reload() }, tipSvg(), h('span', {}, 'Check again')), link('/how', { class: 'btn ghost' }, 'How the checks work'))),
     z.el);
+  const put = (node, t) => { if (node.textContent !== t) node.textContent = t; };
   return {
     el,
-    update() { z.update(); const e = String(S.own.error || ''); const t = `${e.charAt(0).toUpperCase()}${e.slice(1)}${/[.!?]$/.test(e) ? '' : '.'}`; if (why.textContent !== t) why.textContent = t; setTitle('This channel could not be checked'); },
+    update() {
+      z.update();
+      const e = String(S.own.error || ''), sentence = `${e.charAt(0).toUpperCase()}${e.slice(1)}${/[.!?]$/.test(e) ? '' : '.'}`;
+      if (S.own.unreachable) {
+        // nothing failed to match: the page simply could not ask X Layer, so it claims nothing
+        put(h1, 'Can’t reach X Layer right now.');
+        put(why, 'So nothing here is marked checked: this page can’t check the channel until X Layer answers.');
+        put(lede, `The last answer was: ${sentence} Try again in a minute. If it keeps failing, X Layer’s operators may be out of reach from this network.`);
+        setTitle('Can’t reach X Layer right now');
+      } else {
+        put(h1, 'This channel could not be checked.');
+        put(why, sentence);
+        put(lede, 'Nothing on this page is shown as checked. Try again in a minute. If it keeps failing, the channel may not exist, or it no longer matches its record on X Layer.');
+        setTitle('This channel could not be checked');
+      }
+    },
     destroy: z.destroy,
   };
 }
 
-function homeView() {
-  let kind = null, inner = null;
-  const el = h('div', { class: 'home' });
-  const pick = () => (S.feat ? 'landing' : S.own.index ? 'channel' : 'pending');
-  return {
-    el,
-    update() {
-      const k = pick();
-      if (k !== kind) {
-        inner?.destroy?.(); kind = k; inner = k === 'landing' ? landingView() : channelHome(); clear(el).append(inner.el);
-        // the index just said whether this channel features others: the header's links follow it
-        document.querySelector('.top')?.replaceWith(header(route()));
-      }
-      inner.update();
-    },
-    destroy() { inner?.destroy?.(); },
-  };
+function homeView(r = {}) {
+  // decided by the address, never by what X Layer answers later, so the first paint is the final structure
+  const inner = isLanding() ? landingView(r) : channelHome(r);
+  return { el: h('div', { class: 'home' }, inner.el), update: () => inner.update(), destroy: () => inner.destroy?.() };
 }
 
 // ---------- the live hero: a real release, checked in place, block by block ----------
@@ -326,45 +394,81 @@ function fan(...ss) {
   return { get o() { return all()[0].o; }, setChecked: each('setChecked'), setBlocks: each('setBlocks'), reset: each('reset'), setActive: each('setActive'), setPending: each('setPending'), setCut: each('setCut'), addWrong: each('addWrong'), addMark: each('addMark') };
 }
 
-function liveHero(getCs, { label, lede, head = null }) {
+/**
+ * The hero: the latest release's file as a traced outline, 正 for the five checks, and one primary action that opens
+ * that release and starts its check there. Its words and layout are drawn at once (index.html holds the same), and only
+ * the live parts change: the file, the checks, and where the button goes. Until X Layer has named the release the
+ * button waits, visibly, and a click is held until it can go to the release; it never goes anywhere else.
+ */
+function liveHero(getCs, { label, head, hold = false }) {
   const z = zhengBlock(getCs, { size: 'hero', title: label });
-  const cap = h('p', { class: 'hl-cap' }, 'Reading the latest release from X Layer…');
+  const cap = h('p', { class: 'hl-cap' });
   const wrap = h('div', { class: 'hl-file' });
   const status = h('div', { class: 'dl-status hl-status', 'aria-live': 'polite' });
-  const primary = h('button', { type: 'button', class: 'btn primary', disabled: true }, tipSvg(), h('span', {}, 'Watch a release check itself'));
+  const HOLD = 'Opening the release as soon as X Layer names it…';
+  const wait = h('p', { class: 'hl-wait', id: 'hl-wait', 'aria-live': 'polite' }, hold ? HOLD : 'Reading the release on X Layer…');
+  // a real link from the first paint: before this script has a destination it points at #/watch, which this home
+  // honours as soon as the release is known (so even a click made before the script ran is kept, never lost)
+  const primary = h('a', { class: 'btn primary waiting', href: '#/watch', 'aria-describedby': 'hl-wait' }, tipSvg(), h('span', {}, 'Watch a release check itself'));
+  const retry = h('button', { type: 'button', class: 'btn ghost sm', hidden: true, onclick: () => location.reload() }, 'Check again');
   const cancel = h('button', { type: 'button', class: 'btn ghost cancel', hidden: true }, 'Cancel');
   const el = h('section', { class: 'hero-live' },
     cap, wrap,
-    h('div', { class: 'hl-head' }, head || [h('h1', {}, 'Releases nobody can swap.'), h('p', { class: 'lede' }, lede)]),
-    h('div', { class: 'hl-act' }, h('div', { class: 'cta' }, primary, link('/check', { class: 'btn ghost' }, 'Check a file'), cancel), status),
+    h('div', { class: 'hl-head' }, head),
+    h('div', { class: 'hl-act' }, h('div', { class: 'cta' }, primary, link('/check', { class: 'btn ghost' }, 'Check a file'), cancel), wait, retry, status),
     z.el);
   const self = { el, file: null, stroke: null, extra: null, ui: null, onFile: null };
+  const put = (node, t) => { if (node.textContent !== t) node.textContent = t; };
+  let target = null, held = hold;
+  primary.addEventListener('click', (e) => {
+    if (target) return;                         // the release's own address by now: the browser follows it
+    e.preventDefault();                         // hold the click here instead of changing the route
+    if (getCs()?.error || S.own.error) return;  // nothing to open; the line under the button says why
+    held = true;
+    put(wait, HOLD);
+  });
+  // a held click arrived through the address (#/watch): it becomes the plain home again, so Back does not re-open it
+  if (hold) { try { history.replaceState(null, '', `${location.pathname}${location.search}#/`); } catch { /* sandboxed frame */ } }
   const build = (hf, cs) => {
     const { f, x, entry } = hf, n = blocksOf(f.size), vertical = PHONE.matches;
     const cv = h('canvas', { class: 'hl-cv' });
     clear(wrap).append(cv);
-    self.stroke = new Stroke(cv, strokeOf(f.sha256), { vertical, blocks: n, joints: exactJoints(f.size), ticks: vertical ? 'ticks' : 'numbers', seams: true, fill: vertical ? 0.86 : 0.8, wet: vertical ? 30 : 44, pad: vertical ? [0, 0] : [0, 0], wrongBand: 0 });
-    clear(cap).append(h('strong', {}, f.name), h('span', { class: 'hl-meta' }, `${fmtBytes(f.size)} in ${plural(n, 'block')}, from `, h('a', { href: releaseHref(cs, entry.version, true) }, x.release.title), `, recorded in block ${fmtN(entry.block)}.`));
+    self.stroke = new Stroke(cv, strokeOf(f.sha256), { vertical, blocks: n, joints: exactJoints(f.size), ticks: vertical ? 'ticks' : 'numbers', seams: true, fill: vertical ? 0.86 : 0.8, wet: vertical ? 30 : 44, pad: [0, 0], wrongBand: 0 });
+    clear(cap).append(h('strong', {}, f.name), h('span', { class: 'hl-meta' }, `${fmtBytes(f.size)} in ${plural(n, 'block')}, from `, h('a', { href: releaseHref(cs, entry.version, 'download') }, x.release.title), `, recorded in block ${fmtN(entry.block)}.`));
     const strokes = () => fan(self.stroke, self.extra);
-    self.ui = downloadUI(f, { get o() { return self.stroke.o; }, ...Object.fromEntries(['setChecked', 'setBlocks', 'reset', 'setActive', 'setPending', 'setCut', 'addWrong', 'addMark'].map((k) => [k, (...a) => strokes()[k](...a)])) }, status, [primary], cancel, {
+    // checked in place (the landing's practice strip asks for this): the same download, gated on the release's record
+    self.ui = downloadUI(f, { get o() { return self.stroke.o; }, ...Object.fromEntries(['setChecked', 'setBlocks', 'reset', 'setActive', 'setPending', 'setCut', 'addWrong', 'addMark'].map((k) => [k, (...a) => strokes()[k](...a)])) }, status, [], cancel, {
       autoSave: false,
-      after: () => [h('a', { class: 'btn ghost sm', href: releaseHref(cs, entry.version, true) }, 'Open the release')],
+      gate: () => recordGate(cs, entry.version),
+      after: () => [h('a', { class: 'btn ghost sm', href: releaseHref(cs, entry.version, 'download') }, 'Open the release')],
     });
-    primary.disabled = false;
-    primary.onclick = () => self.ui.run('real');
     self.onFile?.(hf);
   };
   self.update = () => {
     z.update();
-    const cs = getCs();
-    if (!self.file && cs && checkOf(cs, 'releases')) {
+    const cs = getCs(), l = latestEntry(cs);
+    if (!target && l && checkOf(cs, 'index')?.state === 'ok') {
+      // X Layer has named the release (its index checked out): the button now opens it, and starts its check there
+      target = releaseHref(cs, l.version, 'watch');
+      primary.href = target;
+      primary.removeAttribute('aria-describedby');
+      primary.classList.remove('waiting');
+      put(wait, '');
+      if (held) { held = false; location.assign(target); }
+    }
+    if (!target) {
+      const bad = cs?.error ? cs : S.own.error ? S.own : null;
+      if (bad) { held = false; put(wait, bad.unreachable ? NO_REACH : `The release could not be read: ${bad.error}`); retry.hidden = false; }
+      else if (cs?.index && !l) put(wait, 'No release is recorded here yet.');
+      else if (!cs && S.own.index && !S.own.index.featured?.length) put(wait, 'No release is featured here yet.');
+    }
+    if (!self.file && cs && l && cs.releases.has(l.version) && S.device !== undefined) {
       const hf = heroFile(cs);
-      if (hf && S.device !== undefined) { self.file = hf; build(hf, cs); }
-      else if (!latestEntry(cs) && cs.index) clear(cap).append('No releases recorded yet.');
+      if (hf) { self.file = hf; build(hf, cs); }
     }
   };
-  self.destroy = () => { z.destroy(); self.stroke?.destroy(); self.extra?.destroy?.(); };
-  self.run = () => { if (self.ui) primary.click(); };
+  self.destroy = () => { z.destroy(); self.ui?.stop(); self.stroke?.destroy(); self.extra?.destroy?.(); };
+  self.run = () => { self.ui?.run('real'); };
   return self;
 }
 
@@ -382,8 +486,10 @@ const ALSO = [
   ['RVTools', 'May 2025', 'https://www.helpnetsecurity.com/2025/05/19/rvtools-installer-malware/'],
 ];
 
-function landingView() {
-  const hero = liveHero(() => S.feat, { label: 'The mirror, checked in this browser', lede: 'Every file is recorded on X Layer. Your browser checks each 1 MiB block against that record before it saves anything.' });
+function landingView(r = {}) {
+  // before the product channel has named the channel it features, 正 shows the product channel's own checks, so a
+  // failure there (X Layer out of reach) is visible in the hero instead of a blank
+  const hero = liveHero(() => S.feat || (S.own.error ? S.own : null), { label: 'The mirror, checked in this browser', hold: !!r.watch, head: [h('h1', {}, LANDING_H1), h('p', { class: 'lede' }, LANDING_LEDE)] });
   const split = splitMovement();
   const strip = stripMovement(hero);
   const pub = publishMovement();
@@ -448,9 +554,10 @@ function stripMovement(hero) {
 function publishMovement() {
   const proof = h('p', { class: 'proof' });
   const el = h('section', { class: 'mv mv-pub' },
+    h('p', { class: 'eyebrow' }, 'For publishers'),
     h('h2', {}, 'Publish your own releases with one command.'),
-    cmdLine('node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums ./dist/SHA256SUMS'),
-    h('p', { class: 'mv-lede' }, 'Nothing is published unless every file equals the checksums you already publish. ', link('/how', {}, 'Opening a channel, the GitHub Action and the limits'), ' are on How it works.'),
+    cmdLine('node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums https://example.org/my-tool/v1.2.3/SHA256SUMS'),
+    h('p', { class: 'mv-lede' }, 'Nothing is published unless every file equals the checksums you already publish. ', link('/how', {}, 'A dry run with no key, opening a channel, the GitHub Action and the limits'), ' are on How it works.'),
     proof);
   return {
     el,
@@ -467,11 +574,12 @@ function publishMovement() {
 }
 
 // ---------- a channel's own home: the mirror ----------
-function channelHome() {
-  const title = h('h1', { class: 'ch-title' }, 'Reading this channel on X Layer');
+function channelHome(r = {}) {
+  // the channel's own name comes from its record: its line is held empty (not a placeholder sentence) until X Layer answers
+  const title = h('h1', { class: 'ch-title', 'aria-busy': 'true' });
   const about = h('p', { class: 'lede ch-about' });
   const mirror = h('div', { class: 'mirror-slot' });
-  const hero = liveHero(() => S.own, { label: 'This channel, checked in this browser', head: [title, mirror, about] });
+  const hero = liveHero(() => S.own, { label: 'This channel, checked in this browser', hold: !!r.watch, head: [h('p', { class: 'eyebrow' }, `Channel ${S.own.channel || ''}`), title, mirror, about] });
   const hist = h('ol', { class: 'history' });
   const histBand = h('section', { class: 'mv history-band', hidden: true }, h('h2', {}, 'Every release, in order'), h('p', { class: 'mv-lede' }, 'Each record is an outline drawn from its SHA-256. It fills once this browser has checked it against X Layer, and each release names the one before it.'), hist);
   const rows = new Map();
@@ -482,7 +590,7 @@ function channelHome() {
       const cs = S.own, ix = cs.index;
       setTitle(ix ? `${ix.name} on Unswappable` : 'Checking a channel on Unswappable');
       if (!ix) return;
-      if (title.textContent !== ix.name) title.textContent = ix.name;
+      if (title.textContent !== ix.name) { title.textContent = ix.name; title.removeAttribute('aria-busy'); }
       if (ix.about && about.textContent !== ix.about) about.textContent = ix.about;
       const m = mirrorNote(ix);
       if (m && !mirror.firstChild) mirror.append(m);
@@ -502,6 +610,7 @@ function channelHome() {
         const ok = cs.releases.has(e.version), c3 = checkOf(cs, 'releases');
         if (ok && !r.inked) { r.inked = true; r.stroke.setChecked(1); r.state.textContent = 'Record checked in this browser.'; r.li.classList.add('ok'); }
         if (!ok && c3?.state === 'bad' && !r.bad) { r.bad = true; r.state.textContent = 'This record did not check out.'; r.li.classList.add('bad'); r.stroke.setCut(0); }
+        if (!ok && (c3?.state === 'unreach' || (cs.unreachable && !c3)) && !r.lost) { r.lost = true; r.state.textContent = 'Not checked: X Layer did not answer just now.'; }
       }
     },
     destroy() { hero.destroy(); for (const r of rows.values()) r.stroke.destroy(); },
@@ -536,56 +645,137 @@ function groupFiles(files) {
 
 const detected = detectDevice().then((d) => { S.device = d; }).catch(() => { S.device = null; });
 
+/**
+ * A release page. Its head is drawn at once from the address (the version is the headline and never changes); the
+ * channel's name, the record and the files fill in as X Layer answers. focus: 'download' focuses the suggested file's
+ * button; 'watch' starts that file's checked download on arrival, without saving it unless asked.
+ */
 function releaseView(version, focus) {
-  const el = h('div', { class: 'release' });
-  let built = null;
   const strokes = [];
-  const placeholder = h('section', { class: 'rel-wait' }, h('p', { class: 'crumb' }, link('/', {}, 'All releases')), h('h1', {}, version), h('p', { class: 'lede' }));
-  el.append(placeholder);
-  let devicePending = true;
+  const put = (node, t) => { if (node.textContent !== t) node.textContent = t; };
+  const crumb = link('/', {}, 'All releases');
+  const mirrorSlot = h('div', { class: 'mirror-slot' });
+  const sub = h('p', { class: 'rel-sub' }, 'Reading this release’s record on X Layer…');
+  const rec = h('div', { class: 'record', 'aria-live': 'polite' }, h('p', { class: 'rk' }, 'The X Layer record'), h('p', { class: 'rv wait' }, 'Reading the transaction that wrote this release…'));
+  const pubSlot = h('div', { class: 'pub-slot' });
+  const head = h('section', { class: 'rel-head' },
+    h('div', { class: 'rel-title' }, h('p', { class: 'crumb' }, crumb), h('h1', {}, version), mirrorSlot, sub),
+    h('aside', { class: 'rel-side' }, rec, pubSlot, gatewayNote()));
+  const body = h('div', { class: 'rel-body' });
+  const el = h('div', { class: 'release' }, h('div', { class: 'release-in' }, head, body));
+  let built = null, recKey = '', devicePending = true, watched = false;
   Promise.race([detected, new Promise((r) => setTimeout(r, 400))]).then(() => { devicePending = false; changed(); });
+  const card = recordCard(version, rec);
   return {
     el,
     update() {
-      const cs = S.own, x = cs.releases.get(version);
+      const cs = S.own, ix = cs.index, x = cs.releases.get(version);
+      if (ix) { put(crumb, ix.name); if (!mirrorSlot.firstChild) { const m = mirrorNote(ix); if (m) mirrorSlot.append(m); } }
       if (!built) {
-        const listed = cs.index?.releases?.some((e) => e.version === version);
-        const msg = !cs.index ? 'Checking the channel on X Layer…' : listed ? (checkOf(cs, 'releases')?.state === 'bad' && !x ? 'This release’s record did not check out, so nothing from it is shown here.' : 'Checking this release’s record…') : 'This channel has no release with that version.';
-        const lede = placeholder.querySelector('.lede');
-        if (lede.textContent !== msg) lede.textContent = msg;
+        const listed = ix?.releases?.some((e) => e.version === version), c3 = checkOf(cs, 'releases');
+        const msg = !ix ? (cs.error ? (cs.unreachable ? NO_REACH : `This channel could not be checked: ${cs.error}`) : 'Reading the channel on X Layer…')
+          : !listed ? 'This channel has no release with that version.'
+          : !x && c3?.state === 'bad' ? 'This release’s record did not check out, so nothing from it is shown here.'
+          : !x && (c3?.state === 'unreach' || cs.unreachable) ? NO_REACH
+          : 'Reading this release’s record on X Layer…';
+        put(sub, msg);
+        if (!x) { if (listed === false || (ix && !x && (c3?.state === 'bad' || c3?.state === 'unreach' || cs.unreachable))) card.none(msg); }
         setTitle(`${version} on Unswappable`);
         if (!x || devicePending) return;
+        const { release } = x, up = release.source?.url ? upstreamLink(release.source.url) : null;
+        clear(sub).append(...[`${release.title}, published to this channel on ${fmtDay(release.publishedAt)}.`, up ? [' Upstream: ', up, '.'] : []].flat());
+        const pb = publisherBlock(release);
+        if (pb) pubSlot.append(pb);
         built = buildRelease(cs, x, strokes);
-        clear(el).append(built.el);
-        if (focus) requestAnimationFrame(() => { const b = el.querySelector('.yours .btn.primary'); if (b) { b.scrollIntoView({ block: 'center' }); b.focus({ preventScroll: true }); } });
+        body.append(built.el);
+        if (focus) requestAnimationFrame(() => {
+          const b = built.lead?.button;
+          if (b) { b.scrollIntoView({ block: 'center' }); b.focus({ preventScroll: true }); }
+        });
       }
       built.update();
+      card.update(cs, x);
+      if (focus === 'watch' && !watched && built.lead) { watched = true; built.lead.ui.run('real', { save: false }); }
       setTitle(`${x.release.title} on Unswappable`);
     },
     destroy() { for (const s of strokes) s.destroy(); built?.destroy?.(); },
   };
 }
 
+/**
+ * The X Layer record card: what checkRecord found, then the receipt itself, decoded, as X Layer returned it to this
+ * browser (the proof does not depend on an explorer), then the explorers as second witnesses. If X Layer could not be
+ * asked, it says so and claims nothing; only a record that was read and differs "did not check out".
+ */
+function recordCard(version, rec) {
+  let key = '', rx = null, rxBody = null;
+  const put = (...kids) => clear(rec).append(h('p', { class: 'rk' }, 'The X Layer record'), ...kids);
+  const self = {
+    none(msg) { if (key !== 'none:' + msg) { key = 'none:' + msg; put(h('p', { class: 'rv wait' }, msg)); } },
+    update(cs, x) {
+      const p = recordOf(cs, version), r = p?.result;
+      const k = !r ? 'wait' : r.ok ? 'ok' : r.unreachable ? `lost:${r.at}` : 'bad';
+      if (k !== key) {
+        key = k;
+        if (!r) put(h('p', { class: 'rv wait' }, 'Reading the transaction that wrote this release…'));
+        else if (r.ok) {
+          rxBody = h('div', { class: 'rx-body' }, h('p', { class: 'rx-wait' }, 'Reading the receipt from X Layer…'));
+          rx = h('details', { class: 'receipt' }, h('summary', {}, 'The receipt, as X Layer returned it to this browser'), rxBody);
+          put(
+            h('p', { class: 'rv' }, 'Recorded in block ', ext(explorerBlock(r.block), fmtN(r.block)), ' by transaction ', ext(okxExplorerTx(r.tx), h('code', {}, shortHash(r.tx, 6))), '.'),
+            h('p', { class: 'rt' }, `${fmtWhen(r.time)}, and never rewritten since. Checked in this browser at ${fmtClock(r.at)}.`),
+            h('p', { class: 'rmeta' }, `Channel ${cs.ch.channel}, container `, ext(explorerAddress(cs.ch.container), h('code', {}, shortHash(cs.ch.container, 4))), '. ', x.release.prev ? `It names the release before it, ${x.release.prev.version}, by its hash.` : 'The first release in this channel.'),
+            rx,
+            h('p', { class: 'rx-also' }, 'Also on ', ext(okxExplorerTx(r.tx), 'OKX Explorer', extSvg()), ' · ', ext(explorerTx(r.tx), 'OKLink', extSvg())));
+        } else if (r.unreachable) {
+          put(h('p', { class: 'rv lost' }, NO_REACH),
+            h('p', { class: 'rt' }, `This release’s record couldn’t be read from X Layer at ${fmtClock(r.at)} (${r.problems.join('; ')}). No file from it is saved until it can be read and checked.`),
+            h('p', { class: 'rx-also' }, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => { recordOf(cs, version, { fresh: true }); changed(); } }, 'Check again')));
+        } else {
+          put(h('p', { class: 'rv bad' }, 'The X Layer record did not check out: ' + (r.problems || ['unknown']).join('; ') + '.'), h('p', { class: 'rt' }, 'Don’t download from this release until its publisher fixes it.'));
+        }
+      }
+      // the decoded receipt, once it has been read again for display
+      const q = cs.receipts.get(version), v = q?.result;
+      if (r?.ok && v && rxBody && !rxBody.dataset.done) { rxBody.dataset.done = '1'; clear(rxBody).append(...[receiptRows(v, cs, x)].flat(Infinity)); }
+    },
+  };
+  return self;
+}
+
+function receiptRows(v, cs, x) {
+  if (v.error) return h('p', {}, `The receipt couldn’t be read again just now (${v.error}). The check above had read it and found it matching.`);
+  if (!v.found) return h('p', {}, 'X Layer returned no receipt for this transaction just now.');
+  const row = (k, ...val) => h('div', { class: 'rx-row' }, h('dt', {}, k), h('dd', {}, ...val));
+  const hit = v.fileSets.find((l) => l.path === x.entry.path && l.container.toLowerCase() === String(cs.ch.container).toLowerCase());
+  const isReg = String(v.to).toLowerCase() === SITE_REGISTRY.toLowerCase();
+  return [
+    h('dl', { class: 'rx' },
+      row('Block', fmtN(v.block)),
+      row('Transaction', h('code', { class: 'hex' }, v.tx), copyBtn(v.tx, 'Copy the transaction hash')),
+      row('Status', v.status === '0x1' ? 'Succeeded (0x1)' : `Failed (${v.status})`),
+      row('From', h('code', { class: 'hex' }, v.from)),
+      row('To', h('code', { class: 'hex' }, v.to), isReg ? h('span', { class: 'rx-note' }, ' TapeKit’s SiteRegistry, where DeWEB sites live') : null),
+      hit ? [
+        row('Log', `FileSet, from the SiteRegistry (${plural(v.logCount, 'log')} in this receipt)`),
+        row('Container', h('code', { class: 'hex' }, hit.container)),
+        row('Path', h('code', {}, hit.path)),
+        row('SHA-256', h('code', { class: 'hex groups' }, hexGroups(hit.sha256))),
+        row('Size', `${fmtN(hit.size)} bytes, ${hit.contentType}`),
+      ] : row('Log', 'No FileSet for this release’s path in this receipt.')),
+    h('p', { class: 'rx-src' }, `Read from ${v.operator} (${new URL(v.url).host}) at ${fmtClock(v.at)}. These are the values the check compared: this block, this path, this SHA-256 and this size.`),
+  ];
+}
+
 function buildRelease(cs, x, strokes) {
   const { entry, release } = x;
-  const ix = cs.index;
   const { pick, label } = suggest(release.files, S.device);
-  const rec = h('div', { class: 'record' }, h('p', { class: 'rk' }, 'The X Layer record'), h('p', { class: 'rv wait' }, 'Checking the transaction that wrote this release…'));
-  const pub = publisherBlock(release);
-  const z = zhengBlock(() => cs, { size: 's', title: 'This channel, checked in this browser', gloss: false });
-  const up = release.source?.url ? upstreamLink(release.source.url) : null;
-  const head = h('section', { class: 'rel-head' },
-    h('div', { class: 'rel-title' },
-      h('p', { class: 'crumb' }, link('/', {}, ix.name)),
-      h('h1', {}, release.title),
-      mirrorNote(ix),
-      h('p', { class: 'rel-sub' }, `Version ${release.version}, published to this channel on ${fmtDay(release.publishedAt)}.`, up ? [' Upstream: ', up, '.'] : null)),
-    h('aside', { class: 'rel-side' }, rec, pub));
-  const parts = [head];
-  let recStroke = null;
+  const z = zhengBlock(() => cs, { size: 's', title: 'This channel, checked in this browser', gloss: false, tier: false });
+  const parts = [], uis = [];
+  let recStroke = null, lead = null;
   if (pick) {
-    const yours = fileBlock(pick, { big: true, strokes });
-    parts.push(h('section', { class: 'yours' }, h('h2', {}, `For this device: ${label}`), yours.el));
+    lead = fileBlock(pick, { big: true, strokes, cs, version: release.version, uis });
+    parts.push(h('section', { class: 'yours' }, h('h2', {}, `For this device: ${label}`), lead.el));
   } else {
     // no build fits this device: the release's own record leads, and it fills only when its X Layer record checks out
     const vertical = PHONE.matches;
@@ -602,37 +792,27 @@ function buildRelease(cs, x, strokes) {
   const groups = groupFiles(pick ? release.files.filter((f) => f !== pick) : release.files);
   const total = release.files.length;
   const twinsOf = (f) => release.files.filter((y) => y !== f && y.sha256 === f.sha256);
-  const lists = groups.map((g) => h('section', { class: 'fgroup' }, h('h3', {}, g.name), h('ul', { class: 'files' }, g.files.map((f) => fileBlock(f, { twins: twinsOf(f), strokes }).el))));
+  const lists = groups.map((g) => h('section', { class: 'fgroup' }, h('h3', {}, g.name), h('ul', { class: 'files' }, g.files.map((f) => fileBlock(f, { twins: twinsOf(f), strokes, cs, version: release.version, uis }).el))));
   parts.push(h('section', { class: 'all' },
     h('div', { class: 'all-head' }, h('h2', {}, pick ? `All ${total} files` : `${total} files`), h('p', {}, 'Each outline is drawn from its file’s SHA-256, so byte-identical builds share one. Your browser fills it as each block is checked.')),
     lists));
   if (!pick) {
-    // the lying-node demo still needs a file: the largest, as the command-line demo picks
+    // the largest file, at full size, as the command-line demo picks: checked the ordinary way, or with a lying node
     const big = [...release.files].sort((a, b) => b.size - a.size)[0];
-    const demo = fileBlock(big, { big: true, demoOnly: true, strokes });
-    parts.push(h('section', { class: 'yours demo-only' }, h('h2', {}, 'Try it with a lying node'), demo.el));
+    lead = fileBlock(big, { big: true, strokes, cs, version: release.version, uis });
+    parts.push(h('section', { class: 'yours demo-only' }, h('h2', {}, 'The largest file, block by block'), lead.el));
   }
   parts.push(h('section', { class: 'rel-foot' }, z.el, release.notes ? h('div', { class: 'notes-wrap' }, h('h2', {}, 'Release notes'), renderNotes(release.notes)) : null));
-  const el = h('div', { class: 'release-in' }, parts);
-  let recShown = false;
+  const el = h('div', { class: 'rel-files' }, parts);
+  let recInked = false;
   return {
-    el,
+    el, lead,
     update() {
       z.update();
-      const p = recordOf(cs, release.version);
-      const r = p?.result;
-      if (r && !recShown) {
-        recShown = true;
-        if (recStroke) { if (r.ok) recStroke.setChecked(1); else recStroke.setCut(0); }
-        clear(rec).append(h('p', { class: 'rk' }, 'The X Layer record'));
-        if (r.ok) rec.append(
-          h('p', { class: 'rv' }, 'Recorded in block ', ext(explorerBlock(r.block), fmtN(r.block)), ' by transaction ', ext(explorerTx(r.tx), h('code', {}, shortHash(r.tx, 6))), '.'),
-          h('p', { class: 'rt' }, `${fmtWhen(r.time)}, and never rewritten since.`),
-          h('p', { class: 'rmeta' }, `Channel ${cs.ch.channel}, container `, ext(explorerAddress(cs.ch.container), h('code', {}, shortHash(cs.ch.container, 4))), '. ', release.prev ? `It names the release before it, ${release.prev.version}, by its hash.` : 'The first release in this channel.'));
-        else rec.append(h('p', { class: 'rv bad' }, 'The X Layer record did not check out: ' + (r.problems || ['unknown']).join('; ') + '.'), h('p', { class: 'rt' }, 'Don’t download from this release until its publisher fixes it.'));
-      }
+      const r = recordOf(cs, release.version)?.result;
+      if (recStroke && r && !recInked && !r.unreachable) { recInked = true; if (r.ok) recStroke.setChecked(1); else recStroke.setCut(0); }
     },
-    destroy() { z.destroy(); },
+    destroy() { z.destroy(); for (const u of uis) u.stop(); },
   };
 }
 
@@ -658,77 +838,145 @@ function publisherBlock(release) {
 }
 
 // ---------- one file: its stroke, its facts, and a checked download ----------
-function fileBlock(f, { big = false, twins = [], strokes, demoOnly = false }) {
+function fileBlock(f, { big = false, twins = [], strokes, cs, version, uis = null }) {
   const n = blocksOf(f.size), vertical = big && PHONE.matches;
   const cv = h('canvas', { class: big ? 'big-cv' : 'row-cv' });
   const stroke = new Stroke(cv, strokeOf(f.sha256), { vertical, blocks: n, joints: exactJoints(f.size), ticks: big && !vertical ? 'numbers' : 'ticks', seams: big, fill: big ? 0.8 : 0.78, wet: big ? 36 : 20, lazy: !big, wrongBand: big ? 36 : 0 });
   strokes.push(stroke);
   const status = h('div', { class: 'dl-status', 'aria-live': 'polite' });
-  const dlBtn = demoOnly ? null : h('button', { type: 'button', class: big ? 'btn primary' : 'btn ghost sm', 'aria-label': big ? null : `Download and check ${f.name}` }, big ? tipSvg() : null, h('span', {}, 'Download and check'));
+  const dlBtn = h('button', { type: 'button', class: big ? 'btn primary' : 'btn ghost sm', 'aria-label': big ? null : `Download and check ${f.name}` }, big ? tipSvg() : null, h('span', {}, 'Download and check'));
   const lieBtn = big ? h('button', { type: 'button', class: 'btn ghost' }, 'Try it with a lying node') : null;
   const cancel = h('button', { type: 'button', class: 'btn ghost sm cancel', hidden: true }, 'Cancel');
-  const ui = downloadUI(f, stroke, status, [dlBtn, lieBtn].filter(Boolean), cancel);
-  if (dlBtn) dlBtn.onclick = () => ui.run('real');
+  // no file of a release is handed over before that release's X Layer record has checked out in this browser
+  const ui = downloadUI(f, stroke, status, [dlBtn, lieBtn].filter(Boolean), cancel, { gate: () => recordGate(cs, version), keep: dlBtn });
+  uis?.push(ui);
+  dlBtn.onclick = () => ui.run('real');
   if (lieBtn) lieBtn.onclick = () => ui.run('lying');
   const facts = h('div', { class: 'fmeta' },
     h(big ? 'h3' : 'p', { class: 'fname' }, f.name),
     h('p', { class: 'fsize' }, `${fmtBytes(f.size)} in ${plural(n, 'block')}`, twins.length ? h('span', { class: 'twin' }, `Same bytes as ${twins.map((t) => t.name).join(', ')}`) : null),
     shaLine(f.sha256));
-  const actions = h('div', { class: 'factions' }, h('div', { class: 'btns' }, dlBtn, lieBtn, cancel),
-    big && demoOnly ? h('p', { class: 'fnote' }, 'The same checked download, but this page alters every answer relay1 sends before your browser checks it. Nothing changes on relay1 itself.') : null,
-    status);
+  const actions = h('div', { class: 'factions' }, h('div', { class: 'btns' }, dlBtn, lieBtn, cancel), status);
   const el = big ? h('div', { class: `file big${vertical ? ' hang' : ''}` }, h('div', { class: 'fstroke' }, cv), h('div', { class: 'fbody' }, facts, actions))
     : h('li', { class: `file${twins.length ? ' has-twin' : ''}` }, h('div', { class: 'fstroke' }, cv), facts, actions);
-  return { el, stroke };
+  return { el, stroke, ui, button: dlBtn };
 }
 
 function failText(e) {
   const code = e?.code, msg = String(e?.message || e);
   const m = /block (\d+) of (\d+)/.exec(msg), b = /block (\d+) has/.exec(msg);
   if (code === 'aborted') return { main: 'Cancelled. Nothing was saved.', sub: '' };
+  if (code === 'record-unreachable') return { kind: 'lost', main: 'Can’t reach X Layer right now, so nothing was downloaded.', sub: 'This release’s record has to check out in this browser before any file from it is saved, and X Layer did not answer. Nothing was saved. Try again in a minute.' };
+  if (code === 'record-bad') return { main: 'This release’s X Layer record did not check out, so nothing was downloaded.', sub: 'Nothing was saved. Don’t download from this release until its publisher fixes it.' };
   if (code === 'unavailable' && m) return /hash-mismatch/.test(msg)
     ? { main: `Block ${m[1]} didn’t match its fingerprint, so it was refused. Nothing was saved.`, sub: 'No node returned a copy whose SHA-256 matched its name.', block: Number(m[1]) - 1 }
-    : { main: `Block ${m[1]} couldn’t be fetched from any node. Nothing was saved.`, sub: 'Try again in a minute; TapeRelay may be out of reach from here.', block: Number(m[1]) - 1 };
+    : { kind: 'lost', main: `Block ${m[1]} couldn’t be fetched from any node. Nothing was saved.`, sub: 'Try again in a minute; TapeRelay may be out of reach from here.', block: Number(m[1]) - 1 };
   if (code === 'bad-block' && b) return { main: `Block ${b[1]} had the wrong length, so it was refused. Nothing was saved.`, sub: '', block: Number(b[1]) - 1 };
   if (code === 'whole-mismatch') return { main: 'The assembled file doesn’t match the SHA-256 in the record, so it was refused. Nothing was saved.', sub: '' };
   if (code === 'manifest-mismatch') return { main: 'TapeRelay’s manifest doesn’t describe the file in the record, so nothing was downloaded.', sub: msg };
   if (code === 'bad-index') return { main: 'TapeRelay’s block list for this file is malformed, so nothing was downloaded.', sub: msg };
-  return { main: 'TapeRelay couldn’t be reached, so nothing was saved.', sub: `Try again in a minute. (${code || msg})` };
+  return { kind: 'lost', main: 'TapeRelay couldn’t be reached, so nothing was saved.', sub: `Try again in a minute. (${code || msg})` };
 }
 
-/** A checked download on one stroke. autoSave: hand the file over when it matches (the release page); otherwise offer it */
-function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after = null } = {}) {
-  let ctl = null, kept = null;
+/**
+ * A checked download on one stroke.
+ *  - gate: runs first; the download starts only once the release's X Layer record has checked out in this browser.
+ *  - While it runs, the line says which block is being fetched from which node, how much has arrived and for how long,
+ *    so a slow line never looks frozen. Cancel takes effect at once: the line says so, every later callback of that
+ *    run is ignored, and the client's requests are aborted, which frees their sockets.
+ *  - autoSave: hand the file over when it matches (a Download click); otherwise offer it. A run started with
+ *    { save: false } (a release opened to watch its check) keeps Download visible: pressing it saves the file as soon
+ *    as every block is checked.
+ */
+function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after = null, gate = null, keep = null } = {}) {
+  let ctl = null, kept = null, runId = 0, saveAsked = false, watching = false, clock = 0;
   const say = (main, sub, kind = 'run', ...extra) => { clear(status).append(h('p', { class: `st ${kind}` }, h('strong', {}, main), sub ? h('span', { class: 'st-sub' }, sub) : null), ...extra.filter(Boolean)); };
-  // while a download runs only Cancel is offered: a greyed-out primary would read as an unchecked outline
-  const busy = (on) => { for (const b of buttons) b.hidden = on; cancel.hidden = !on; };
-  cancel.onclick = () => ctl?.abort();
+  // the running line: its main text is announced when it changes; the ticking details beside it are not
+  const live = (main, sub) => {
+    let p = status.querySelector('p.st.live');
+    if (!p) { p = h('p', { class: 'st run live' }, h('strong', {}), h('span', { class: 'st-sub', 'aria-hidden': 'true' })); clear(status).append(p); }
+    const [m, s] = p.children;
+    if (m.textContent !== main) m.textContent = main;
+    if (s.textContent !== sub) s.textContent = sub;
+  };
+  const busy = (on) => { for (const b of buttons) b.hidden = on && !(watching && b === keep); cancel.hidden = !on; };
+  const stopClock = () => { clearInterval(clock); clock = 0; };
+  const end = () => { ctl = null; watching = false; saveAsked = false; stopClock(); busy(false); };
+  cancel.onclick = () => {
+    if (!ctl) return;
+    const c = ctl;
+    runId++;                                   // the run's later callbacks, progress and errors are ignored from here on
+    end();
+    c.abort();
+    stroke.setPending?.(null);
+    stroke.reset();
+    say('Cancelled. Nothing was saved.', 'The download stopped; no file was handed over.', 'run');
+  };
   const n0 = blocksOf(f.size);
-  const saveBtn = (r) => h('button', { type: 'button', class: 'btn ghost sm', onclick: () => downloadBlob(new Blob([r.bytes], { type: f.contentType || 'application/octet-stream' }), f.name) }, 'Save this file');
+  const save = (r) => downloadBlob(new Blob([r.bytes], { type: f.contentType || 'application/octet-stream' }), f.name);
+  const saveBtn = (r) => h('button', { type: 'button', class: 'btn ghost sm', onclick: () => save(r) }, 'Save this file');
 
-  async function real() {
-    const t0 = performance.now();
-    const r = await downloadVerified({ client: createClient(), servers: f.servers, manifestHash: f.manifest, file: f, signal: ctl.signal,
-      onProgress: ({ done, total, server }) => { if (total !== stroke.o.blocks) stroke.setBlocks(total); stroke.setChecked(done); say(`Block ${done} of ${total} checked`, `from ${nodeName(server)}`, 'run'); } });
-    const secs = (performance.now() - t0) / 1000;
+  /** the running line for one run: the block being fetched, from which node, bytes received, seconds */
+  function tracker(id) {
+    const t0 = performance.now(), fly = new Map();
+    let total = n0, done = 0, bytes = 0, phase = 'start';
+    const show = () => {
+      if (id !== runId) return;
+      const secs = `${Math.floor((performance.now() - t0) / 1000)} s`;
+      const first = [...fly].sort((a, b) => a[0] - b[0])[0];
+      const fetching = first ? `Fetching block ${first[0] + 1} of ${total} from ${nodeName(first[1])}…`
+        : phase === 'gate' ? 'Checking this release’s X Layer record first…'
+        : 'Fetching the file’s manifest from TapeRelay…';
+      const got = bytes ? `${fmtBytes(bytes)} received` : '';
+      if (done) live(`Block ${done} of ${total} checked`, [first ? fetching : '', got, secs].filter(Boolean).join(' · '));
+      else live(fetching, [got, secs, 'nothing is saved until every block matches'].filter(Boolean).join(' · '));
+    };
+    stopClock();
+    clock = setInterval(show, 1000);
+    return {
+      show,
+      phase(p) { phase = p; show(); },
+      onStart: ({ index, total: n, server }) => { if (id !== runId) return; total = n; fly.set(index, server); show(); },
+      onProgress: ({ done: d, index, total: n }) => {
+        if (id !== runId) return;
+        total = n; done = d; fly.delete(index);
+        if (n !== stroke.o.blocks) stroke.setBlocks(n);
+        stroke.setChecked(d);
+        show();
+      },
+      onBytes: (k) => { if (id === runId) bytes += k; },
+      secs: () => (performance.now() - t0) / 1000,
+    };
+  }
+
+  async function real(id, signal, t, saveNow) {
+    if (gate) { t.phase('gate'); await gate(); if (id !== runId) return; }
+    t.phase('manifest');
+    const client = createClient({ fetch: boundFetch(signal, t.onBytes) });
+    const r = await downloadVerified({ client, servers: f.servers, manifestHash: f.manifest, file: f, signal, concurrency: lineConcurrency(), onStart: t.onStart, onProgress: t.onProgress });
+    if (id !== runId) return;
+    stopClock();
     stroke.setChecked(r.blocks);
     kept = r;
-    if (autoSave) {
-      say(`All ${plural(r.blocks, 'block')} checked. This is the file the publisher released.`, `Saved as ${f.name}: ${fmtBytes(f.size)} in ${secs.toFixed(1)} s, from ${servedText(r.servedBy)}. Its SHA-256 equals the X Layer record.`, 'ok');
-      downloadBlob(new Blob([r.bytes], { type: f.contentType || 'application/octet-stream' }), f.name);
+    const secs = t.secs().toFixed(1), head = `All ${plural(r.blocks, 'block')} checked. This is the file the publisher released.`;
+    if (saveNow || saveAsked) {
+      say(head, `Saved as ${f.name}: ${fmtBytes(f.size)} in ${secs} s, from ${servedText(r.servedBy)}. Its SHA-256 equals the X Layer record, which this browser checked.`, 'ok');
+      save(r);
     } else {
-      say(`All ${plural(r.blocks, 'block')} checked. This is the file the publisher released.`, `${fmtBytes(f.size)} from ${servedText(r.servedBy)} in ${secs.toFixed(1)} s; its SHA-256 equals the X Layer record.`, 'ok', h('div', { class: 'after' }, saveBtn(r), ...(after ? after() : [])));
+      say(head, `${fmtBytes(f.size)} from ${servedText(r.servedBy)} in ${secs} s; its SHA-256 equals the X Layer record, which this browser checked.`, 'ok', h('div', { class: 'after' }, saveBtn(r), ...(after ? after() : [])));
     }
   }
 
   // The same verified download, through a TapeRelay client whose fetch alters every object one node returns, in this page
   // only, as the command-line tamper demo does (src/cli/tamper.mjs). The checks themselves are untouched.
-  async function lying() {
+  async function lying(id, signal, t) {
+    if (gate) { t.phase('gate'); await gate(); if (id !== runId) return; }
+    stopClock();                               // the demonstration writes its own lines
     const bad = String(f.servers[0]), badHost = bad.split(':')[0], liar = nodeName(badHost);
     const servers = [f.servers.find((s) => s.startsWith(badHost)) || bad, ...f.servers.filter((s) => !s.startsWith(badHost))];
-    let altered = 0, refused = 0, indexHash = null, blockOf = null, pendingBlock = null;
+    let altered = 0, refused = 0, indexHash = null, blockOf = null, pendingBlock = null, doneN = 0;
     let main = `Asking ${liar} first, for every object`, sub = `This page alters each answer ${liar} sends before your browser checks it.`, note = '';
-    const show = (kind = 'run') => say(main, sub, kind, note ? h('p', { class: 'st-note' }, h('span', { class: 'cut-mark', 'aria-hidden': 'true' }), note) : null, demoNote());
+    const show = (kind = 'run') => { if (id === runId) say(main, sub, kind, note ? h('p', { class: 'st-note' }, h('span', { class: 'cut-mark', 'aria-hidden': 'true' }), note) : null, demoNote()); };
     const lied = new Map(), seen = new Set();
     // Labels only: the honest manifest and block list say which block a refused object was, and the altered bytes' own
     // SHA-256 draws the wrong stroke under it. Nothing here decides anything; a label that can't be learned is left out.
@@ -746,6 +994,7 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
     const noteRefusal = async (sha, toHost) => {
       refused++;
       if (sha !== f.manifest && sha !== indexHash) await indexKnown;
+      if (id !== runId) return;
       const i = blockOf?.get(sha);
       if (sha === f.manifest) note = `${liar}’s copy of the manifest didn’t match its fingerprint, so it was refused.`;
       else if (sha === indexHash) note = `${liar}’s copy of the block list didn’t match its fingerprint, so it was refused.`;
@@ -771,15 +1020,19 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
     };
     const t0 = performance.now();
     show('run');
-    const r = await downloadVerified({ client: createClient({ fetch: lyingFetch }), servers, manifestHash: f.manifest, file: f, concurrency: 2, signal: ctl.signal,
+    const r = await downloadVerified({ client: createClient({ fetch: boundFetch(signal, null, lyingFetch) }), servers, manifestHash: f.manifest, file: f, concurrency: Math.min(2, lineConcurrency()), signal,
+      onStart: ({ index, total, server }) => { if (id !== runId) return; if (!doneN) { main = `Fetching block ${index + 1} of ${total} from ${nodeName(server)}`; show('run'); } },
       onProgress: ({ done, total, server }) => {
+        if (id !== runId) return;
         if (total !== stroke.o.blocks) stroke.setBlocks(total);
         // the cut stays at a refused block until the checked count is a block past it: the genuine copy has landed by then
         if (pendingBlock != null && done > pendingBlock + 1) { pendingBlock = null; stroke.setPending(null); }
         stroke.setChecked(done);
+        doneN = done;
         main = `Block ${done} of ${total} checked, from ${nodeName(server)}`;
         show('run');
       } });
+    if (id !== runId) return;
     const fromBad = r.servedBy.get(servers[0]) || 0;
     stroke.setPending(null);
     if (!(altered > 0 && fromBad === 0)) throw Object.assign(new Error(`${altered} altered, ${fromBad} accepted from ${liar}`), { code: 'demo' });
@@ -791,19 +1044,32 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
   const demoNote = () => h('p', { class: 'demo-note' }, `A demonstration: this page changed ${nodeName(String(f.servers[0]).split(':')[0])}’s answers on purpose.`);
 
   return {
-    run(mode) {
-      if (ctl) return;
-      ctl = new AbortController();
+    stop() { if (!ctl) return; const c = ctl; runId++; end(); c.abort(); },
+    run(mode, { save: saveNow = autoSave } = {}) {
+      if (ctl) {
+        // Download pressed while a watched check runs: keep the run, and save the file the moment it is complete
+        if (mode === 'real' && watching && !saveAsked) {
+          saveAsked = true;
+          if (!status.querySelector('.st-save')) status.append(h('p', { class: 'st-note st-save' }, 'It will be saved as soon as every block is checked.'));
+        }
+        return;
+      }
+      const c = new AbortController(), id = ++runId;
+      ctl = c; watching = mode === 'real' && !saveNow; saveAsked = false;
       busy(true);
       stroke.reset();
       if (stroke.o.blocks !== n0) stroke.setBlocks(n0);
       stroke.setActive(true);
-      say(mode === 'lying' ? 'Starting the demonstration…' : 'Fetching the file’s manifest from TapeRelay…', 'Nothing is saved until every block matches.', 'run');
-      (mode === 'lying' ? lying() : real()).catch((e) => {
-        const t = e?.code === 'demo' ? { main: `The demonstration didn’t go as expected: ${e.message}.`, sub: 'Nothing was saved.' } : failText(e);
-        if (t.block != null) stroke.setCut(t.block);
-        say(t.main, t.sub, e?.code === 'aborted' ? 'run' : 'refuse', mode === 'lying' ? demoNote() : null);
-      }).finally(() => { ctl = null; busy(false); });
+      const t = tracker(id);
+      if (mode === 'lying') say('Starting the demonstration…', 'Nothing is saved until every block matches.', 'run'); else t.show();
+      (mode === 'lying' ? lying(id, c.signal, t) : real(id, c.signal, t, saveNow)).catch((e) => {
+        if (id !== runId) return;              // cancelled: the line already says so
+        stopClock();
+        const x = e?.code === 'demo' ? { main: `The demonstration didn’t go as expected: ${e.message}.`, sub: 'Nothing was saved.' } : failText(e);
+        if (/^record-/.test(e?.code || '')) stroke.reset();
+        if (x.block != null) stroke.setCut(x.block);
+        say(x.main, x.sub, e?.code === 'aborted' ? 'run' : x.kind || 'refuse', mode === 'lying' ? demoNote() : null);
+      }).finally(() => { if (id === runId) end(); });
     },
   };
 }
@@ -838,7 +1104,7 @@ function checkView() {
     const sha = sha256HexOf(bytes);
     if (id !== runId) return;
     clear(out).append(h('p', { class: 'st run' }, h('strong', {}, 'Looking for it in every release this channel recorded…'), h('span', { class: 'st-sub' }, 'The records are checked on X Layer first.')));
-    await Promise.all(pools().map((cs) => when(cs, () => !!cs.error || ['ok', 'bad'].includes(checkOf(cs, 'releases')?.state))));
+    await Promise.all(pools().map((cs) => when(cs, () => !!cs.error || ['ok', 'bad', 'unreach'].includes(checkOf(cs, 'releases')?.state))));
     if (id !== runId) return;
     const n = blocksOf(file.size);
     const draw = (desc, opts) => { stroke?.destroy(); const cv = h('canvas', { class: 'check-cv' }); clear(cvWrap).append(cv); stroke = new Stroke(cv, desc, { blocks: n, joints: exactJoints(file.size), ticks: 'ticks', fill: 0.8, wet: 34, ...opts }); return stroke; };
@@ -858,8 +1124,20 @@ function checkView() {
         return;
       }
     }
+    // X Layer did not answer for some records: a file missing from the ones read is not a file that matches nothing
+    const lost = pools().filter((cs) => cs.unreachable && checkOf(cs, 'releases')?.state !== 'ok');
+    if (lost.length) {
+      draw(strokeOf(sha));
+      clear(out).append(h('div', { class: 'verdict lost' },
+        h('h2', {}, 'Can’t check this file right now.'),
+        h('p', { class: 'v-main' }, `${NO_REACH} This page couldn’t read every release record from X Layer, so it can’t say whether this file is one of them.`),
+        h('p', {}, 'Try again in a minute, or run the command-line check at the foot of this page.'),
+        shaLine(sha)));
+      again.hidden = false;
+      return;
+    }
     // no record has this SHA-256: lay the file's own stroke over the record it most resembles, so the mismatch shows
-    const all = pools().flatMap((cs) => [...cs.releases.values()].flatMap((x) => x.release.files.map((f) => ({ cs, x, f }))));
+    const all = pools().flatMap((cs) => [...cs.releases.values()].flatMap((x) => x.release.files.map((f) => ({ cs, x, f })))).sort((a, b) => b.x.entry.block - a.x.entry.block);   // the latest release first
     const near = all.find((c) => c.f.name === file.name) || all.find((c) => c.f.size === file.size) || null;
     if (near) draw(strokeOf(near.f.sha256), { joints: exactJoints(near.f.size), blocks: blocksOf(near.f.size) }).setForeign(strokeOf(sha));
     else draw(strokeOf(sha));
@@ -868,11 +1146,11 @@ function checkView() {
       h('h2', {}, 'Don’t run this file.'),
       h('p', { class: 'v-main' }, `No release in ${names.join(' or ') || 'this channel'} has a file with its SHA-256. It isn’t a file this channel published: it came from somewhere else, or it was changed, even by one byte.`),
       near ? h('p', {}, 'The outline is ', h('strong', {}, near.f.name), ` from ${near.x.release.title}, the record with the same ${near.f.name === file.name ? 'name' : 'size'}. Your file draws the struck-through stroke over it.`) : null,
-      h('p', {}, 'Download it again from ', near ? h('a', { href: releaseHref(near.cs, near.x.entry.version, true) }, 'its release page') : 'the release page', ', then drop the new copy here.'),
+      h('p', {}, 'Download it again from ', near ? h('a', { href: releaseHref(near.cs, near.x.entry.version, 'download') }, 'its release page') : 'the release page', ', then drop the new copy here.'),
       shaLine(sha)));
     again.hidden = false;
   }
-  const z = zhengBlock(() => S.feat || S.own, { size: 's', title: S.feat ? 'The mirror, checked in this browser' : 'This channel, checked in this browser', gloss: false });
+  const z = zhengBlock(() => S.feat || S.own, { size: 's', title: isLanding() ? 'The mirror, checked in this browser' : 'This channel, checked in this browser', gloss: false });
   const el = h('section', { class: 'checkfile' },
     h('div', { class: 'cf-head' }, h('h1', {}, 'Is this the file they released?'),
       h('p', { class: 'lede' }, 'Drop a file you already have. Your browser computes its SHA-256 and looks for it in every release this channel recorded. The file never leaves your device.')),
@@ -891,13 +1169,14 @@ function howView() {
     return h('li', {}, h('span', { class: 'n', 'aria-hidden': 'true' }, String(n)), h('h3', {}, t), h('p', {}, p), pe);
   };
   const dl = h('p', { class: 'how-proof static' }, h('span', { class: 'pm', 'aria-hidden': 'true' }), h('span', { class: 'pt' }, 'Checked on every download, one block at a time. '));
+  // the README's own workflow step, word for word
   const yaml = `- uses: iamdflame/unswappable@v1
   with:
     dir: dist
-    channel: \${{ vars.UNSWAPPABLE_CHANNEL }}
+    channel: 12.2.265        # your channel's circuit name, from create-channel
     checksums: github:\${{ github.repository }}@\${{ github.ref_name }}
   env:
-    DEPLOYER_PRIVATE_KEY: \${{ secrets.UNSWAPPABLE_HOLDER_KEY }}
+    DEPLOYER_PRIVATE_KEY: \${{ secrets.UNSWAPPABLE_HOLDER_KEY }}   # a dedicated wallet that holds only the channel circuit
     TAPERELAY_KEY: \${{ secrets.UNSWAPPABLE_TAPERELAY_KEY }}`;
   const el = h('article', { class: 'how' },
     h('header', { class: 'how-head' }, h('h1', {}, 'What is checked, and what is not promised.'),
@@ -915,8 +1194,9 @@ function howView() {
       item(3, 'The first load trusts TapeKit’s loader.', 'It comes from tapekit.org. In-app browsers and some private windows get TapeKit’s gateway tier, where the gateway, not your browser, checks the page. This page says which tier you are in; the command-line check needs neither.'),
       item(4, 'TapeRelay is in its test period.', 'Five nodes, all run by the TapeOut team. Each record lists the nodes that hold each file.'))),
     h('section', { class: 'how-col how-pub' }, h('h2', {}, 'For publishers'),
+      h('p', {}, 'See the plan and its cost first, with no key: your own folder and checksums file, planned against the live mirror channel.'), cmdLine('node bin/unswappable.mjs publish ./dist --channel 1420.2.265 --version v1.2.3 --checksums ./dist/SHA256SUMS --dry-run'),
       h('p', {}, 'Open a channel once: a TapeOut circuit with its own container and DeWEB site on X Layer, which gets this page.'), cmdLine('node bin/unswappable.mjs create-channel --name "My Tool"'),
-      h('p', {}, 'Publish each release. Nothing is published unless every file equals the SHA-256 you already publish; add ', h('code', {}, '--dry-run'), ' to print the transactions and the cost first.'), cmdLine('node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums ./dist/SHA256SUMS'),
+      h('p', {}, 'Publish each release. Nothing is published unless every file equals the SHA-256 you already publish, from a URL, ', h('code', {}, 'github:owner/repo@tag'), ' or a local file.'), cmdLine('node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums https://example.org/my-tool/v1.2.3/SHA256SUMS'),
       h('p', {}, 'Or let your release workflow do it, with your release’s own digests as the checksums:'), h('pre', { class: 'yaml' }, h('code', {}, yaml)),
       h('p', {}, 'Use a wallet that holds only the channel’s circuit and a little OKB: every publish is a public, dated record, so a misuse would be visible. ', ext(`${REPO_URL}#publish-your-own-releases`, 'The guide', extSvg()), '.')),
     h('section', { class: 'how-col how-built' }, h('h2', {}, 'Built on TapeOut'),
@@ -932,6 +1212,7 @@ function howView() {
         const c = checkOf(cs, id);
         let t = 'Checking now…', k = 'wait';
         if (c?.state === 'bad') { t = `Did not pass in this browser: ${c.detail}`; k = 'bad'; }
+        else if (c?.state === 'unreach' || (!c && cs?.unreachable)) { t = `Not checked just now: X Layer did not answer${c?.detail ? ` (${c.detail})` : ''}.`; k = 'lost'; }
         else if (c?.state === 'ok') {
           k = 'ok';
           if (id === 'index') t = `Checked just now: ${cs.index.name}’s index, SHA-256 ${shortHash(cs.indexFile.sha256, 6)}, equals the hash X Layer declares for it.`;
@@ -943,7 +1224,7 @@ function howView() {
         if (pt.textContent !== t) pt.textContent = t;
       }
       const l = latestEntry(cs);
-      if (l && !dlLinked) { dlLinked = true; dl.querySelector('.pt').append(h('a', { href: releaseHref(cs, l.version, true) }, `Watch it on ${l.version}`), ', or try it there with a lying node.'); }
+      if (l && !dlLinked) { dlLinked = true; dl.querySelector('.pt').append(h('a', { href: releaseHref(cs, l.version, 'watch') }, `Watch it on ${l.version}`), ', or try it there with a lying node.'); }
       setTitle('How Unswappable works');
     },
     destroy() { z.destroy(); },
