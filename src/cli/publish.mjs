@@ -288,7 +288,9 @@ export async function publish(dir, opt) {
   await writeSiteFile({ chain: w, registry: SITE_REGISTRY, container, path: INDEX_PATH, contentType: 'application/json', bytes: encodeJson(nextIndex) });
   pass(`${INDEX_PATH} updated (${nextIndex.releases.length} release(s))`);
   if (withViewer) await publishViewer(w, container);
-  pass(`published ${version}: ${gatewayUrl(channel)}r/${encodeURIComponent(version)} (spent ${w.fmt(w.spent())})`);
+  // the release's address is a hash route: on a first visit TapeKit serves only the site's root, and a path such as
+  // /r/v1.2.3 never loads (a fresh browser showed a blank page for 90 s), so the shareable link is <site>/#/r/<version>
+  pass(`published ${version}: ${gatewayUrl(channel)}#/r/${encodeURIComponent(version)} (spent ${w.fmt(w.spent())})`);
   const { verify } = await import('./verify.mjs');
   return verify(channel, { version });
 }
