@@ -28,8 +28,27 @@ let code = 0;
 // a flag given with nothing after it parses as `true` (or '' for `--flag=`): name the mistake instead of guessing
 const valued = ['version', 'channel', 'file', 'bad-node', 'name', 'checksums', 'checksums-url', 'source', 'title', 'notes'];
 const missing = valued.filter((k) => k in opt && (opt[k] === true || String(opt[k]).trim() === ''));
+// Every flag each command reads. Anything else is refused before the command runs, because an ignored flag can spend:
+// "deploy-viewer --help" used to deploy, "create-channel --dry-run" (it has no dry run) would open a real channel, and a
+// typo such as --dryrun would turn a dry run into a real publish.
+const FLAGS = {
+  verify: ['version', 'download'], site: [], check: [], 'tamper-demo': ['version', 'file', 'bad-node'],
+  publish: ['version', 'channel', 'title', 'notes', 'source', 'publisher', 'checksums', 'checksums-url', 'no-viewer', 'dry-run'],
+  'create-channel': ['name', 'about', 'homepage', 'mirror-of', 'another', 'resume', 'servers', 'no-viewer'],
+  'set-index': ['channel', 'name', 'about', 'homepage', 'featured'],
+  'deploy-viewer': ['channel', 'dry-run'],
+};
+const wantsHelp = 'help' in opt || 'h' in opt || pos.includes('-h') || cmd === 'help';
+const squash = (k) => k.toLowerCase().replace(/[^a-z]/g, '');
+const unknown = FLAGS[cmd] ? [...Object.keys(opt).filter((k) => !FLAGS[cmd].includes(k)).map((k) => `--${k}`), ...rest.filter((a) => /^-/.test(a))] : [];
 try {
-  if (missing.length) { fail(`--${missing[0]} needs a value${missing[0] === 'version' ? ', such as v1.2.3' : missing[0] === 'channel' ? ', such as 12.2.265' : ''}`); code = 2; }
+  if (wantsHelp) console.log(HELP);
+  else if (unknown.length) {
+    const near = FLAGS[cmd].find((k) => squash(k) === squash(unknown[0]));
+    fail(`${cmd} does not take ${unknown[0]}${near ? ` (did you mean --${near}?)` : ''}, so nothing was done${FLAGS[cmd].length ? `. It takes: ${FLAGS[cmd].map((k) => `--${k}`).join(' ')}` : ''}`);
+    code = 2;
+  }
+  else if (missing.length) { fail(`--${missing[0]} needs a value${missing[0] === 'version' ? ', such as v1.2.3' : missing[0] === 'channel' ? ', such as 12.2.265' : ''}`); code = 2; }
   else if (cmd === 'verify' && rest[0]) code = await (await import('../src/cli/verify.mjs')).verify(rest[0], { version: opt.version || null, download: !!opt.download });
   else if (cmd === 'site' && rest[0]) code = await (await import('../src/cli/verify.mjs')).site(rest[0], rest.slice(1));
   else if (cmd === 'check' && rest[1]) code = await (await import('../src/cli/check.mjs')).check(rest[0], rest[1]);
