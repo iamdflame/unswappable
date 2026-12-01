@@ -10,8 +10,8 @@ Real inputs only. Every release here was produced by someone else (OKX's `onchai
 
 | Upstream release | Published upstream | Files | Size | Publisher's SHA-256 checked | Recorded on X Layer | Result |
 |---|---|---|---|---|---|---|
-| [okx/onchainos-skills v4.6.12](https://github.com/okx/onchainos-skills/releases/tag/v4.6.12) | 2026-11-24 | 16 | 190.4 MB | 16/16 | [block 77,330,181](https://www.oklink.com/x-layer/evm/tx/0xd508a897c8917a3eab9785efa4686cf9615b66cf164ebd45726747ddef94835e) | published |
-| [okx/onchainos-skills v4.6.13](https://github.com/okx/onchainos-skills/releases/tag/v4.6.13) | 2026-11-27 | 16 | 194.1 MB | 16/16 | [block 77,331,061](https://www.oklink.com/x-layer/evm/tx/0x90990de2be17af62c2b68007a162ba53af494281ea021feb647a9860621e56a1) | published |
+| [okx/onchainos-skills v4.6.12](https://github.com/okx/onchainos-skills/releases/tag/v4.6.12) | 2026-11-24 | 16 | 190.4 MB | 16/16 | [block 77,330,181](https://web3.okx.com/explorer/x-layer/tx/0xd508a897c8917a3eab9785efa4686cf9615b66cf164ebd45726747ddef94835e) | published |
+| [okx/onchainos-skills v4.6.13](https://github.com/okx/onchainos-skills/releases/tag/v4.6.13) | 2026-11-27 | 16 | 194.1 MB | 16/16 | [block 77,331,061](https://web3.okx.com/explorer/x-layer/tx/0x90990de2be17af62c2b68007a162ba53af494281ea021feb647a9860621e56a1) | published |
 
 ## 2. Downloading: what a visitor gets
 

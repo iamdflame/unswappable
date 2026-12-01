@@ -20,12 +20,13 @@ export const SCHEMA = 'unswappable/1';
 export const INDEX_PATH = 'releases/index.json';
 export const DISCOVERY_PATH = '.well-known/taperelay.json';
 
-// OKLink's own canonical X Layer paths (the short /x-layer/tx/ form redirects here), and OKX's explorer as a second witness.
-// The page never depends on either: it reads the receipt itself over X Layer RPC and shows what it found.
-export const explorerTx = (hash) => `https://www.oklink.com/x-layer/evm/tx/${hash}`;
-export const explorerBlock = (n) => `https://www.oklink.com/x-layer/evm/block/${n}`;
-export const explorerAddress = (a) => `https://www.oklink.com/x-layer/evm/address/${a}`;
-export const okxExplorerTx = (hash) => `https://web3.okx.com/explorer/x-layer/tx/${hash}`;
+// OKX Explorer, X Layer's own explorer. Checked 1 Dec 2026 in fresh browsers: its tx, block and address pages show these
+// channels' records, while OKLink answered "The transaction wasn't found" for the same transactions.
+// The page never depends on an explorer: it reads the receipt itself over X Layer RPC and shows what it found.
+export const explorerTx = (hash) => `https://web3.okx.com/explorer/x-layer/tx/${hash}`;
+export const explorerBlock = (n) => `https://web3.okx.com/explorer/x-layer/block/${n}`;
+export const explorerAddress = (a) => `https://web3.okx.com/explorer/x-layer/address/${a}`;
+export const okxExplorerTx = explorerTx;
 
 /** "12.2.265" or "12.2.265.tape" -> "12-2-265.tapekit.org" (TapeKit's public gateway) */
 export function gatewayUrl(channel, path = '') {

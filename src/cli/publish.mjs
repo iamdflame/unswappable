@@ -27,9 +27,14 @@ const TYPES = {
 };
 const contentTypeFor = (name) => TYPES[extname(name).toLowerCase()] || 'application/octet-stream';
 const VIEWER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../site/dist');
-// Measured on X Layer mainnet, 1 Dec 2026: 52 DeWEB writes (24 KB chunks or less) cost 0.00372 OKB at 0.02 gwei,
-// about 3.6M gas per write. Used only for the dry-run's estimate; the real cost is what the receipts say.
-const CHUNK_GAS_ESTIMATE = 3_600_000n;
+// Measured on X Layer mainnet, 1 Dec 2026, from the receipts of 18 DeWEB writes of 1 KB to 24 KB:
+// gas ≈ 80,400 + 218 × calldata bytes, and calldata is the chunk plus about 230 bytes of call overhead
+// (a full 24,000-byte chunk ≈ 5.37M gas). Used only for the dry-run's estimate; the real cost is what the receipts say.
+export function writeGas(bytes) {
+  let gas = 0n;
+  for (let off = 0; off < Math.max(bytes, 1); off += 24000) gas += 80_400n + 218n * BigInt(Math.max(0, Math.min(24000, bytes - off)) + 230);
+  return gas;
+}
 
 /**
  * Publisher checksums from one source:
@@ -199,10 +204,11 @@ export async function publish(dir, opt) {
     files: planned.map((p) => ({ name: p.name, size: p.size, sha256: p.sha256, contentType: p.contentType, manifest: p.manifest, servers, publisherSha256: p.publisherSha256 ?? null })),
   });
   const releaseBytes = encodeJson(draft);
-  const siteChunks = Math.ceil(releaseBytes.length / 24000) + Math.ceil((JSON.stringify(index ?? {}).length + 600) / 24000);
+  const indexBytes = JSON.stringify(index ?? {}).length + 600;   // the index grows by one entry
+  const siteChunks = Math.ceil(releaseBytes.length / 24000) + Math.ceil(indexBytes / 24000);
   const { pub } = publicChain();
   const gasPrice = await pub.getGasPrice();
-  const est = BigInt(siteChunks) * CHUNK_GAS_ESTIMATE * gasPrice;
+  const est = (writeGas(releaseBytes.length) + writeGas(indexBytes)) * gasPrice;
   info(`X Layer writes: ${releasePath(version)} (${releaseBytes.length} B) and ${INDEX_PATH}: ${siteChunks} transaction(s), about ${Number(est) / 1e18} OKB at ${Number(gasPrice) / 1e9} gwei (estimate)`);
   info(`TapeRelay storage: ${mb(planned.reduce((a, p) => a + p.size, 0))} on ${servers.length} nodes (free during TapeRelay's test period: 5 GiB per circuit per node)`);
   if (dry) { pass('dry run complete: nothing was sent'); return 0; }
