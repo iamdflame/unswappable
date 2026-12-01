@@ -9,6 +9,26 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
+// The proof page and the landing's proof strip are baked from the raw proof logs at build time (proof/*.jsonl and the
+// unedited tamper-demo run), so every figure on them is one a reader can trace to a line in the repo.
+function proofData() {
+  return {
+    name: 'proof-data',
+    setup(b) {
+      b.onResolve({ filter: /^virtual:proof$/ }, () => ({ path: 'proof', namespace: 'proof' }));
+      b.onLoad({ filter: /.*/, namespace: 'proof' }, async () => {
+        const dir = join(root, '..', 'proof');
+        const rows = async (f) => (await readFile(join(dir, f), 'utf8')).split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+        const cases = await rows('cases.jsonl'), downloads = await rows('downloads.jsonl');
+        const tamper = await readFile(join(dir, 'tamper-demo.txt'), 'utf8');
+        const m = /(\d+) altered object\(s\) sent by ([^:\s]+): every one refused/.exec(tamper);
+        const t = /genuine file assembled from (\S+) \((\d+) blocks\)/.exec(tamper);
+        const data = { cases, downloads, tamper: { altered: m ? Number(m[1]) : null, liar: m ? m[2] : null, from: t ? t[1] : null, blocks: t ? Number(t[2]) : null, text: tamper.trim() } };
+        return { contents: `export default ${JSON.stringify(data)};`, loader: 'js', watchFiles: ['cases.jsonl', 'downloads.jsonl', 'tamper-demo.txt'].map((f) => join(dir, f)) };
+      });
+    },
+  };
+}
 const dist = join(root, 'dist');
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
@@ -17,10 +37,14 @@ const r = await build({
   minify: true, legalComments: 'none', outfile: join(dist, 'app.js'), metafile: true, logLevel: 'warning',
   // the kernel imports Node built-ins only inside Node-only branches (file cache, hashing fallback); browsers never reach them
   external: ['node:*'],
+  plugins: [proofData()],
 });
 // the mark: 正 (Noto Serif SC Black's own five contours), four strokes inked and the last a traced outline
 const { zhengMarkSvg } = await import(new URL('./src/zheng.mjs', import.meta.url));
-await writeFile(join(dist, 'index.html'), (await readFile(join(root, 'index.html'), 'utf8')).replace('<!--MARK-->', zhengMarkSvg({ cls: 'mark' })));
+// the announcement bar, from the proof log's latest published release, exactly as app.js draws it at runtime
+const latestCase = (await readFile(join(root, '..', 'proof', 'cases.jsonl'), 'utf8')).split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.result === 'published').pop();
+const announce = latestCase ? `<div class="announce"><p><span class="ann-k">New</span> OKX’s onchainos ${latestCase.tag}, mirrored. All ${latestCase.files} files match the SHA-256 their publisher published. <a href="#/c/1420.2.265/r/${latestCase.tag}">See it<span aria-hidden="true"> →</span></a></p></div>` : '';
+await writeFile(join(dist, 'index.html'), (await readFile(join(root, 'index.html'), 'utf8')).replace('<!--MARK-->', zhengMarkSvg({ cls: 'mark' })).replace('<!--ANNOUNCE-->', announce));
 await copyFile(join(root, 'src/app.css'), join(dist, 'app.css'));
 // the link-preview card (index.html's og:image), rendered from scratch/og/og.html; crawlers read it from the gateway tier
 await copyFile(join(root, 'og.jpg'), join(dist, 'og.jpg'));
