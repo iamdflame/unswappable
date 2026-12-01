@@ -11,12 +11,13 @@
 import { createClient, downloadBlob, parseManifest } from '@taperelay/client';
 import { makeKernel, openChannel, readIndex, readRelease, checkRecord, checkChain, operatorsAgree } from '../../src/shared/channel.mjs';
 import { downloadVerified, sha256HexOf } from '../../src/shared/download.mjs';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { explorerTx, explorerBlock, explorerAddress, okxExplorerTx, OPERATORS, INDEX_PATH, SITE_REGISTRY } from '../../src/shared/config.mjs';
 import { h, clear, fmtBytes, fmtDay, fmtWhen, fmtClock, fmtN, plural, hexGroups, shortHash, copyText, renderNotes, svg } from './dom.mjs';
 import { detectDevice, suggest } from './platform.mjs';
 import { Stroke, strokeOf, blocksOf, exactJoints } from './ink.mjs';
 import { Zheng, zhengMarkSvg } from './zheng.mjs';
-import { unreachable, reasonOf, boundFetch, lineConcurrency } from './net.mjs';
+import { unreachable, splitView, reasonOf, boundFetch, lineConcurrency, lineKnownFast, adaptiveGate } from './net.mjs';
 import { readReceipt } from './receipt.mjs';
 import { makePages, proofTotals, CMD, ISSUES, OWN, INSTALL } from './pages.mjs';
 import { ICON, APP_TILE } from './icons.mjs';
@@ -31,6 +32,7 @@ const PRODUCT_CHANNEL = '1419.2.265';
 const LANDING_H1 = 'Releases nobody can swap.';
 const LANDING_LEDE = 'Download pages for software publishers: every visitor’s browser checks each file, block by block, against the release’s public record before it saves anything.';
 const NO_REACH = 'Can’t reach X Layer right now, so nothing here is marked checked.';
+const SPLIT = 'X Layer’s two operators gave different answers for this channel, so nothing here is marked checked. Don’t trust this page right now.';
 const app = document.getElementById('app');
 const OPS = OPERATORS.map((o) => o.name).join(' and ');
 const mq = (q) => { try { return matchMedia(q); } catch { return { matches: false, addEventListener() {} }; } };
@@ -40,7 +42,10 @@ const PHONE = mq('(max-width: 599px)');
 function where() {
   let qs;
   try { qs = new URLSearchParams(location.search); } catch { qs = new URLSearchParams(); }
-  const q = qs.get('channel');
+  // break-1 #1: ?channel= only on this machine; on a TapeKit host the channel is the hostname's, and #/c/ (featured
+  // channels only) is the one way to show another
+  const devHost = /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname);
+  const q = devHost ? qs.get('channel') : null;
   const m = /^(\d+)-(\d+)-(\d+)(-open)?\.tapekit\.org$/i.exec(location.hostname);
   const channel = q || (m ? `${m[1]}.${m[2]}.${m[3]}` : globalThis.__UNSWAPPABLE_CHANNEL__ || null);
   let controlled = false;
@@ -79,7 +84,7 @@ async function runChecks(cs) {
   const add = (id) => { const c = { id, state: 'run', detail: '', at: 0 }; cs.checks.push(c); changed(); return c; };
   // 'ok' passed; 'bad' ran and found a mismatch; 'unreach' could not run because X Layer did not answer
   const done = (c, ok, detail = '', stalled = false) => { c.state = ok ? 'ok' : stalled ? 'unreach' : 'bad'; c.detail = detail; c.at = Date.now(); changed(); };
-  const stop = (c, e) => { const u = unreachable(e); done(c, false, reasonOf(e), u); cs.error = reasonOf(e); cs.unreachable = u; changed(); };
+  const stop = (c, e) => { const u = unreachable(e); if (splitView(e)) cs.split = true; done(c, false, reasonOf(e), u); cs.error = reasonOf(e); cs.unreachable = u; changed(); };
   if (!cs.channel) { cs.error = 'This page does not know which channel to show. Open it at a channel address such as https://12-2-265.tapekit.org/.'; changed(); return; }
   cs.kernel = makeKernel();
   const c1 = add('resolve');
@@ -116,6 +121,7 @@ async function runChecks(cs) {
     const failing = cs.agree.rows.filter((r) => !r.ok);
     const silent = failing.length > 0 && failing.every((r) => r.per.some((p) => p.error));
     if (silent) { cs.unreachable = true; cs.error = failing.flatMap((r) => r.per.filter((p) => p.error).map((p) => `${p.operator}: ${p.error}`)).join('; '); }
+    else if (!cs.agree.ok) cs.split = true;   // both answered, with different bytes: a split view
     done(c5, cs.agree.ok, cs.agree.ok ? `same SHA-256 from both at block ${fmtN(cs.agree.block)}` : silent ? cs.error : failing.map((r) => r.path).join(', '), silent);
   } catch (e) { stop(c5, e); return; }
   cs.finished = true;
@@ -150,8 +156,37 @@ function recordOf(cs, version, { fresh = false } = {}) {
   return p;
 }
 
-/** Before any file of a release is handed over, its X Layer record must have checked out in this browser */
+/** both operators on this release's own file (the five checks compare the index and the latest release's), once */
+function agreeOn(cs, version) {
+  cs.agreeFor = cs.agreeFor || new Map();
+  if (!cs.agreeFor.has(version)) {
+    const entry = cs.index?.releases?.find((e) => e.version === version);
+    cs.agreeFor.set(version, !entry ? Promise.resolve({ ok: false, silent: false }) : operatorsAgree(cs.ch.container, [INDEX_PATH, entry.path]).then((a) => {
+      const failing = a.rows.filter((r) => !r.ok);
+      return { ok: a.ok, silent: failing.length > 0 && failing.every((r) => r.per.some((p) => p.error)) };
+    }, (e) => ({ ok: false, silent: unreachable(e), split: splitView(e) })));
+  }
+  return cs.agreeFor.get(version);
+}
+const gateErr = (code, msg = '') => Object.assign(new Error(msg || code), { code });
+/** the channel's five checks, finished in this tab: throws what stopped them (break-1 #2) */
+async function fiveGate(cs, version) {
+  await when(cs, () => cs.finished || !!cs.error || progressOf(cs).failed != null);
+  const p = progressOf(cs);
+  if (cs.split) throw gateErr('checks-split');
+  if (p.failed != null) throw gateErr('checks-bad', p.rows[p.failed]?.detail || '');
+  if (!cs.finished || p.passed < 5) throw gateErr(cs.unreachable ? 'checks-unreachable' : 'checks-bad', cs.error || '');
+  const l = latestEntry(cs);
+  if (version && l?.version !== version) {
+    const a = await agreeOn(cs, version);
+    if (!a.ok) throw gateErr(a.split || !a.silent ? 'checks-split' : 'checks-unreachable');
+  }
+}
+
+/** Before any file of a release is handed over, all five checks must have passed in this tab, and the release's X Layer
+ *  record must have checked out in this browser */
 async function recordGate(cs, version) {
+  await fiveGate(cs, version);
   let p = recordOf(cs, version);
   if (!p) throw Object.assign(new Error('this release’s record was not read'), { code: 'record-unreachable' });
   let r = await p;
@@ -194,6 +229,7 @@ function featuredState(ch) {
 const channelName = (cs) => cs?.index?.name || (cs === S.feat ? S.featName : cs?.name) || '';
 /** the product a channel ships, as its release page titles it: the channel's name before any comma ("onchainos" from
  *  "onchainos, independent mirror", "Unswappable" from "Unswappable") */
+const channelLabel = (cs) => { const n = (cs?.index?.name || '').split(',')[0].trim(); return n ? `${n}${cs.index.mirror ? ' mirror' : ''} channel` : 'This channel'; };
 const productOf = (cs) => (cs?.index?.name || '').split(',')[0].trim() || (cs ? `Channel ${cs.channel}` : '');
 
 /** bytes this tab has checked block by block against a record that checked out; the last two files are kept */
@@ -260,17 +296,45 @@ const markSvg = (cls = 'mark') => svg(zhengMarkSvg({ cls }));
 // the stroke-tip: a loaded brush's point, the moment before it touches the paper
 const tipSvg = () => svg('<svg class="tip" viewBox="0 0 14 22" aria-hidden="true"><path d="M7.4.9c2.9.2 4.6 2.8 4.4 6.1-.3 4-2.7 8.4-5.3 14C4.6 15.6 2.3 11.1 2.4 7c.1-3.5 2-6.3 5-6.1z" fill="currentColor"/></svg>');
 const extSvg = () => svg('<svg class="ext" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5h5v5M9.2 2.8 2.8 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>');
-const ext = (url, ...kids) => h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, ...kids);
+// "↗" never sits alone on a line: a link's last word and its arrow are kept together
+function glue(kids) {
+  const k = kids.flat(Infinity).filter((x) => x != null && x !== false);
+  const last = k[k.length - 1], prev = k[k.length - 2];
+  if (k.length >= 2 && last instanceof Element && last.classList.contains('ext') && typeof prev === 'string') {
+    const m = /^([\s\S]*?)(\S+)\s*$/.exec(prev);
+    if (m && m[2].length <= 22) return [...k.slice(0, -2), m[1], h('span', { class: 'nowrap' }, m[2], last)];   // a long address may still break
+  }
+  return k;
+}
+const ext = (url, ...kids) => h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, ...glue(kids));
 const copyBtn = (text, label = 'Copy') => h('button', { type: 'button', class: 'copy', onclick: (e) => copyText(text, e.currentTarget), 'aria-label': `${label}: ${text.length > 40 ? 'the full value' : text}` }, 'Copy');
 const shaLine = (sha, cls = '') => h('p', { class: `sha ${cls}`.trim() }, h('span', { class: 'k' }, 'SHA-256'), h('code', { class: 'hex', title: sha }, hexGroups(sha)), copyBtn(sha, 'Copy SHA-256'));
 /** an outside link with attributes (pages.mjs uses this form) */
-const extA = (url, attrs = {}, ...kids) => h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', ...attrs }, ...kids);
+const extA = (url, attrs = {}, ...kids) => h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', ...attrs }, ...glue(kids));
 /** a block of code with a Copy button */
 // a command stays on one line wherever it fits; where it can't (a phone), it breaks between words, or after a "/" in an
 // address, never inside a flag or a file name
 const cmdText = (cmd) => String(cmd).split(/(\/)/).flatMap((p) => (p === '/' ? ['/', h('wbr')] : [p]));
 const codeBlock = (text, lang = '') => h('div', { class: `codeblock ${lang}`.trim() }, h('pre', {}, h('code', {}, text.split('\n').map((l) => h('span', { class: `cl${/^\s*#/.test(l) ? ' cm' : ''}` }, l ? cmdText(l) : '​')))), copyBtn(text, 'Copy the code'));
 const cmdLine = (cmd) => h('p', { class: 'cmdline' }, h('code', {}, cmdText(cmd)), copyBtn(cmd, 'Copy the command'));
+/** a file name shortened in the middle at its separators: onchainos-x86_64-…-msvc.exe */
+function nameShort(name, head = 18, tail = 11) {
+  if (name.length <= head + tail + 1) return name;
+  const parts = name.split(/(?<=[-_.])/);
+  let a = '', b = '';
+  for (const p of parts) { if ((a + p).length > head) break; a += p; }
+  for (const p of [...parts].reverse()) { if ((p + b).length > tail) break; b = p + b; }
+  if (!a) a = name.slice(0, head);
+  if (!b) b = name.slice(-tail);
+  const sep = name[name.length - b.length - 1];
+  return `${a}…${/[-_.]/.test(sep) ? sep : ''}${b}`;
+}
+/** a file name in full (breaking only after a separator) and, for a phone, the short form on one line; a tap shows all */
+const fileLabel = (name) => {
+  const el = h('span', { class: 'fn', title: name }, h('span', { class: 'fn-full' }, fileName(name)), h('span', { class: 'fn-short', 'aria-hidden': 'true' }, nameShort(name)));
+  el.addEventListener('click', () => el.classList.toggle('open'));
+  return el;
+};
 /** a file name that breaks only after "-", "_" or ".", never in the middle of a word */
 const fileName = (name) => String(name).split(/([-_.])/).flatMap((p) => (/^[-_.]$/.test(p) ? [p, h('wbr')] : [p]));
 const nodeName = (server) => String(server).split('.')[0];
@@ -312,7 +376,8 @@ function progressOf(cs) {
 function whenText(cs, p) {
   if (!cs) return 'Reading the channel on X Layer…';
   p = p || progressOf(cs);
-  return p.failed != null ? 'One check did not pass, so nothing on this page is shown as checked.'
+  return cs.split ? SPLIT
+    : p.failed != null ? 'One check did not pass, so nothing on this page is shown as checked.'
     : p.stalled != null || (cs.error && cs.unreachable) ? NO_REACH
     : cs.error ? `The checks stopped: ${cs.error}`
     : p.passed === 5 && cs.agree ? `All five at ${fmtClock(p.rows[4].at)}, against X Layer block ${fmtN(cs.agree.block)}.`
@@ -353,7 +418,7 @@ function zhengBlock(getCs, { size = 'm', title = 'Checked in this browser', glos
 /** the announcement bar: Unswappable's own release, shipped through Unswappable, and where to get it */
 function announce() {
   const to = S.here.channel === PRODUCT_CHANNEL ? href(`/r/${OWN.version}`) : channelHref(PRODUCT_CHANNEL, `/r/${OWN.version}`);
-  return h('div', { class: 'announce' }, h('p', {}, h('span', { class: 'ann-k' }, 'New'), ` Unswappable ${OWN.version} ships through Unswappable · `, h('a', { href: to }, 'install it in one command', h('span', { 'aria-hidden': 'true' }, ' →'))));
+  return h('div', { class: 'announce' }, h('p', {}, h('span', { class: 'ann-k' }, 'New'), ' Unswappable now ships its own CLI through Unswappable · ', h('a', { href: to }, 'install it in one command', h('span', { 'aria-hidden': 'true' }, ' →'))));
 }
 const TALK = 'https://github.com/iamdflame/unswappable/issues/new';
 /** the header's menus: [title, [[path or URL, name, one line], …]]; a URL opens outside this page */
@@ -391,6 +456,7 @@ function header(r) {
     return item;
   });
   closeMenus = () => pops.forEach((s) => s(false));
+  navItems.push(link('/pricing', { class: `nav-a${r.key === '/pricing' ? ' here' : ''}`, 'aria-current': r.key === '/pricing' ? 'page' : null }, 'Pricing'));
   const talk = (cls) => h('a', { href: TALK, target: '_blank', rel: 'noopener', class: cls }, 'Talk to us', extSvg());
   const start = (cls) => link('/docs', { class: `btn primary sm ${cls}` }, 'Get started');
   // phones: one menu with the same three groups
@@ -422,7 +488,7 @@ function footer(r = {}) {
   const ch = r.chan || S.here.channel || '<channel>';
   const releases = S.here.channel === '1420.2.265' ? '/' : '/c/1420.2.265';
   const col = (title, ...items) => h('div', { class: 'foot-col' }, h('h2', {}, title), h('ul', {}, items.filter(Boolean).map((x) => h('li', {}, x))));
-  const out = (url, t) => h('a', { href: url, target: '_blank', rel: 'noopener' }, t, extSvg());
+  const out = (url, t) => h('a', { href: url, target: '_blank', rel: 'noopener' }, ...glue([t, extSvg()]));
   return h('footer', { class: 'foot' }, h('div', { class: 'foot-in' },
     h('div', { class: 'foot-brand' },
       h('p', { class: 'foot-mark' }, markSvg(), h('span', {}, 'Unswappable')),
@@ -511,7 +577,13 @@ function errorView(getCs = () => S.own) {
     update() {
       z.update();
       const cs = getCs() || S.own, e = String(cs.error || ''), sentence = `${e.charAt(0).toUpperCase()}${e.slice(1)}${/[.!?]$/.test(e) ? '' : '.'}`;
-      if (cs.unreachable) {
+      if (cs.split) {
+        // the two operators answered with different bytes: an alarm, not an outage
+        put(h1, 'X Layer’s two operators gave different answers.');
+        put(why, 'So nothing here is marked checked. Don’t trust this page right now: one of them may be lying, or out of sync.');
+        put(lede, `What came back: ${sentence} Check again later, or run the command-line check at the foot of this page, which asks both operators itself.`);
+        setTitle('X Layer’s operators disagree');
+      } else if (cs.unreachable) {
         // nothing failed to match: the page simply could not ask X Layer, so it claims nothing
         put(h1, 'Can’t reach X Layer right now.');
         put(why, 'So nothing here is marked checked: this page can’t check the channel until X Layer answers.');
@@ -603,7 +675,7 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
   const strip = checkStrip(getCs, { label });
   // the landing shows the finished page (a real screenshot) instead of the live component; the live check is one click
   // away, and the five live checks stay in the proof strip under the hero
-  const also = shot ? h('a', { class: 'win-cap watch-also', href: '#/watch' }, 'This is the live page. Watch it check itself', h('span', { 'aria-hidden': 'true' }, ' →')) : null;
+  const also = shot ? h('a', { class: 'watch-also', href: '#/watch' }, 'Watch it check itself', h('span', { 'aria-hidden': 'true' }, ' →')) : null;
   const cap = h('p', { class: 'fr-file' });
   const wrap = h('div', { class: 'hl-file' });
   const status = h('div', { class: 'dl-status hl-status', 'aria-live': 'polite' });
@@ -629,8 +701,10 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
     shot ? h('div', { class: 'hl-win' },
       h('figure', { class: 'win' },
         h('div', { class: 'win-bar', 'aria-hidden': 'true' }, h('span', { class: 'fr-dots' }, h('i'), h('i'), h('i')), h('span', { class: 'win-title' }, shot.title)),
-        h('img', { class: 'win-shot', src: shot.src, srcset: shot.srcset, sizes: '(min-width: 1024px) 56vw, 100vw', width: shot.w, height: shot.h, alt: shot.alt, decoding: 'async', fetchpriority: 'high' })),
-      also)
+        h('span', { class: 'win-badge' }, 'Not checked in this browser'),
+        h('picture', {}, h('source', { media: '(max-width: 599px)', srcset: shot.phone.srcset, width: shot.phone.w, height: shot.phone.h }),
+          h('img', { class: 'win-shot', src: shot.desk.src, srcset: shot.desk.srcset, width: shot.desk.w, height: shot.desk.h, alt: shot.alt, decoding: 'async', fetchpriority: 'high' }))),
+      h('p', { class: 'win-cap' }, h('span', { class: 'win-note' }, `Screenshot of a real run, ${shot.taken}`), h('span', { 'aria-hidden': 'true' }, ' · '), also))
     : h('div', { class: 'hl-frame', 'aria-label': 'The release page, live in this browser' },
       h('div', { class: 'fr-bar', 'aria-hidden': 'true' }, h('span', { class: 'fr-dots' }, h('i'), h('i'), h('i')), h('span', { class: 'win-title' }, addr)),
       h('div', { class: 'fr-body' }, frLabel, cap, wrap,
@@ -708,7 +782,7 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
     }
     if (!target) {
       const bad = cs?.error ? cs : S.own.error ? S.own : null;
-      if (bad) { held = false; put(wait, bad.unreachable ? NO_REACH : `The release could not be read: ${bad.error}`); retry.hidden = false; put(frLabel, bad.unreachable ? NO_REACH : 'This channel could not be checked.'); }
+      if (bad) { held = false; put(wait, bad.split ? SPLIT : bad.unreachable ? NO_REACH : `The release could not be read: ${bad.error}`); retry.hidden = false; put(frLabel, bad.unreachable ? NO_REACH : 'This channel could not be checked.'); }
       else if (cs?.index && !l) put(wait, 'No release is recorded here yet.');
       else if (l && checkOf(cs, 'releases')?.state === 'bad' && !cs.releases.has(l.version)) put(wait, 'The latest release’s record did not check out, so it is not opened from here.');
       else if (!cs && S.own.index && !S.own.index.featured?.length) put(wait, 'No release is featured here yet.');
@@ -738,10 +812,16 @@ const EMED = {
 
 // the hero's window: a real screenshot of a release page in its finished state, captured from a real run of the page
 // (scratchpad r7-hero-shot.mjs: this build at the live address, X Layer and TapeRelay live, all 17 blocks checked)
+// the hero's window: a tight, readable crop of a real run of the release page (the download panel, its stroke inked
+// over 17 numbered block ticks, and the verdict), and a separate crop of the phone layout for phones. Captured by
+// scratchpad r8-shots.mjs; sizes from site/hero/sizes.json (written by that capture), so nothing here is guessed
+import HERO_SIZES from '../hero/sizes.json';
 const HERO_SHOT = {
-  src: '/hero-release.webp', srcset: '/hero-release.webp 1160w, /hero-release-2x.webp 2320w', w: 1160, h: 760,
+  desk: { src: '/hero-panel.webp', srcset: '/hero-panel.webp 1x, /hero-panel-2x.webp 2x', w: HERO_SIZES.desk.w, h: HERO_SIZES.desk.h },
+  phone: { srcset: '/hero-panel-phone-2x.webp', w: HERO_SIZES.phone.w, h: HERO_SIZES.phone.h },
   title: 'onchainos v4.6.13 · Unswappable',
-  alt: 'The release page for onchainos v4.6.13 after a run: “All 17 blocks checked. This is the file the publisher released.”, its ink stroke filled block by block.',
+  taken: '1 Dec 2026',
+  alt: 'A screenshot of the download panel for onchainos v4.6.13 after a real run: its ink stroke filled over all 17 block ticks, and “All 17 blocks checked. This is the file the publisher released.”',
 };
 
 /** a terminal window holding real output (term.mjs): each line cut at the window's edge, as a terminal without wrap */
@@ -764,8 +844,9 @@ function landingView(r = {}) {
     head: [h('h1', {}, LANDING_H1)],
     body: [h('p', { class: 'lede' }, LANDING_LEDE)] });
   const T = proofTotals();
-  const liveN = h('span', {}, '0 of 5');
-  const liveL = h('span', {}, 'checks passed just now, in your browser');
+  // exam note: never '0 of 5' while the checks run; a neutral word until they have answered
+  const liveN = h('span', {}, 'Checking…');
+  const liveL = h('span', {}, 'the five checks, running in your browser');
   const stat = (n, l, extra) => h('div', { class: 'stat' }, h('p', { class: 'stat-n' }, n), h('p', { class: 'stat-l' }, l), extra || null);
   const proofStrip = h('section', { class: 'proof-strip', 'aria-label': 'Proof' },
     h('div', { class: 'stats' },
@@ -782,16 +863,14 @@ function landingView(r = {}) {
     h('blockquote', {}, h('p', {}, '“Authenticated administrators were served the legitimate EmEditor MSI. Unauthenticated public visitors were redirected to a trojanized MSI.”')),
     h('figcaption', {}, h('strong', {}, 'Microsoft Security Experts'), ', on EmEditor’s download page, December 2025 · ', ext(EMED.src.ms, 'Source', extSvg()))));
   const split = splitMovement();
-  const item = (icon, t, p) => h('div', { class: 'feat' }, h('span', { class: 'f-ic' }, svg(ICON[icon])), h('h3', {}, t), h('p', {}, p));
-  const grid = h('section', { class: 'mv feat-grid' },
+  const vig = (name, alt) => h('img', { class: 'vig-img', src: `/${name}.webp`, srcset: `/${name}.webp 1x, /${name}-2x.webp 2x`, width: HERO_SIZES[name].w, height: HERO_SIZES[name].h, alt, decoding: 'async' });   // small, and a full-page capture must show them too: not lazy
+  const benefit = (img, t, p) => h('div', { class: 'vig' }, h('figure', { class: 'vig-fig' }, img), h('h3', {}, t), h('p', {}, p));
+  const grid = h('section', { class: 'mv vigs' },
     h('h2', {}, 'A download page that proves every file.'),
-    h('div', { class: 'feat-list' },
-      item('page', 'The page can’t be swapped', 'The page and its records live in the publisher’s own container on X Layer.'),
-      item('blocks', 'Every block is checked', 'Each block is re-hashed in the browser before anything is saved.'),
-      item('refuse', 'A mismatch is refused', 'One wrong byte, and the file is never handed over.'),
-      item('terminal', 'Proof anyone can re-run', h('span', {}, 'One command, no key, no wallet. ', link('/docs/quick-start', {}, 'Run it yourself'), '.')),
-      item('browser', 'Nothing to install', 'No extension and no wallet: it runs in any browser.'),
-      item('chain', 'A public history', 'Each release names the one before it, in a dated record.')));
+    h('div', { class: 'vig-list' },
+      benefit(vig('vig-refused', 'The stroke of a download where one storage node lied: its altered blocks drawn struck through, and refused.'), 'A changed block never reaches you', 'Each block is re-hashed as it arrives. One that doesn’t match is refused, and nothing is saved.'),
+      benefit(vig('vig-receipt', 'The receipt of a release, as X Layer returned it to the browser: its block, transaction, path and SHA-256.'), 'The record can’t be quietly rewritten', 'Each release is a dated transaction on X Layer, and its receipt is one click away on the page.'),
+      benefit(vig('vig-match', 'Check a file: a downloaded file dropped on the page fills its release’s outline, “This is the file they released.”'), 'Check any file you already have', h('span', {}, 'Drop it on the page: the same bytes draw the same stroke. ', link('/check', {}, 'Check a file'), '.'))));
   const step = (n, t, p) => h('li', { class: 'step' }, h('span', { class: 'n', 'aria-hidden': 'true' }, String(n)), h('h3', {}, t), h('p', {}, p));
   const pub = h('section', { class: 'mv pub' },
     h('div', { class: 'pub-split' },
@@ -818,9 +897,12 @@ function landingView(r = {}) {
       hero.update();
       const p = progressOf(feat());
       const lost = !!feat()?.error;
-      const t = lost ? 'not checked' : `${p.passed} of 5`, l = lost ? 'X Layer didn’t answer your browser just now' : 'checks passed just now, in your browser';
+      const done = p.passed === 5, failed = p.failed != null;
+      const t = lost ? 'not checked' : done || failed ? `${p.passed} of 5` : 'Checking…';
+      const l = lost ? 'X Layer didn’t answer your browser just now' : done ? 'checks passed just now, in your browser' : failed ? 'checks passed in your browser; one did not' : 'the five checks, running in your browser';
       if (liveN.textContent !== t) liveN.textContent = t;
       if (liveL.textContent !== l) liveL.textContent = l;
+      hero.el.querySelector('.hl-win')?.classList.toggle('live-ok', done && !lost && !failed && !feat()?.split);
       setTitle('Unswappable: releases nobody can swap');
     },
     destroy() { hero.destroy(); split.destroy(); },
@@ -856,7 +938,7 @@ function channelHome(r = {}, vc = viewChannel(r)) {
   const about = h('p', { class: 'lede ch-about' });
   const mirror = h('div', { class: 'mirror-slot' });
   const via = vc.own ? null : h('p', { class: 'via' }, `Shown inside Unswappable’s page, checked in this browser. `, ownSiteLink(vc.channel, '/'));
-  const hero = liveHero(() => vc.cs() || null, { label: 'This channel, checked in this browser', hold: !!r.watch, head: [h('p', { class: 'eyebrow' }, `Channel ${vc.channel || ''}`), title], body: [via, mirror, about] });
+  const hero = liveHero(() => vc.cs() || null, { label: 'This channel, checked in this browser', hold: !!r.watch, head: [h('p', { class: 'eyebrow' }, 'Release channel'), title], body: [via, mirror, about] });
   void tipSvg;
   const hist = h('ol', { class: 'history' });
   const histBand = h('section', { class: 'mv history-band', hidden: true }, h('h2', {}, 'Every release, in order'), h('p', { class: 'mv-lede' }, 'Each record is an outline drawn from its SHA-256. It fills once this browser has checked it against X Layer, and each release names the one before it.'), hist);
@@ -941,8 +1023,8 @@ function releaseView(version, focus, vc = viewChannel({})) {
   const put = (node, t) => { if (node.textContent !== t) node.textContent = t; };
   const crumb = link(vc.prefix || '/', {}, 'All releases');
   // shown inside this page: say which channel it is, and where its own site is
-  const viaName = h('span', {}, '');
-  const via = vc.own ? null : h('p', { class: 'via' }, h('strong', {}, `Channel ${vc.channel}`), viaName, '. Shown inside Unswappable’s page, checked in this browser. ', ownSiteLink(vc.channel, `/r/${version}`));
+  const viaName = h('strong', {}, 'This channel');
+  const via = vc.own ? null : h('p', { class: 'via' }, viaName, '. Shown inside Unswappable’s page, checked in this browser. ', ownSiteLink(vc.channel, `/r/${version}`));
   const sub = h('p', { class: 'rel-sub' }, 'Reading this release’s record on X Layer…');
   const title = h('h1', { class: 'app-name', 'aria-busy': 'true' });
   const when = h('span', { class: 'app-when' });
@@ -950,12 +1032,18 @@ function releaseView(version, focus, vc = viewChannel({})) {
   const appHead = h('div', { class: 'app-head' },
     h('span', { class: 'app-tile' }, svg(APP_TILE)),
     h('div', { class: 'app-id' }, title, h('p', { class: 'app-meta' }, h('span', { class: 'app-ver' }, version), when, badgeSlot)));
-  const rec = h('section', { class: 'record', 'aria-live': 'polite' }, h('p', { class: 'rk' }, 'Recorded on X Layer'), h('p', { class: 'rv wait' }, 'Reading the transaction that wrote this release…'));
+  const rec = h('section', { class: 'record', 'aria-live': 'polite' }, h('p', { class: 'rk' }, 'The release record'), h('p', { class: 'rv wait' }, 'Reading the transaction that wrote this release…'));
   const factsSlot = h('div', { class: 'facts-slot' });
   const panelSlot = h('div', { class: 'rel-lead' });
   const head = h('section', { class: 'rel-head' },
     h('div', { class: 'rel-title' }, h('p', { class: 'crumb' }, crumb), via, appHead, sub, panelSlot),
-    h('aside', { class: 'rel-side' }, gatewayNote(), factsSlot));
+    h('aside', { class: 'rel-side' }, gatewayNote(), factsSlot,
+      // what a click on Download does, in three lines: the right column's second card
+      h('section', { class: 'how-dl', 'aria-label': 'What happens when you download' }, h('h2', {}, 'What happens when you download'),
+        h('ol', {},
+          h('li', {}, h('strong', {}, 'The record is read from X Layer. '), 'Its hashes are the ones the publisher recorded, and they must check out first.'),
+          h('li', {}, h('strong', {}, 'Every block is checked as it arrives. '), 'Your browser re-hashes each block from TapeRelay; one that doesn’t match is refused.'),
+          h('li', {}, h('strong', {}, 'Only then is the file saved. '), 'The whole file must equal the record, or nothing is handed over.')))));
   const body = h('div', { class: 'rel-body' }, rec);
   const el = h('div', { class: 'release' }, h('div', { class: 'release-in' }, head, body));
   let built = null, devicePending = true, watched = false;
@@ -965,7 +1053,7 @@ function releaseView(version, focus, vc = viewChannel({})) {
     el,
     update() {
       const cs = vc.cs() || null, ix = cs?.index, x = cs?.releases.get(version);
-      if (!vc.own && cs) put(viaName, channelName(cs) ? `, ${channelName(cs)}` : '');
+      if (!vc.own && cs) put(viaName, channelLabel(cs));
       if (!cs) { setTitle(`${version} on Unswappable`); return; }
       if (ix) { put(crumb, ix.name); if (title.textContent !== productOf(cs)) { title.textContent = productOf(cs); title.removeAttribute('aria-busy'); } }
       if (!built) {
@@ -1021,7 +1109,7 @@ function releaseFacts(cs, x) {
       row('Version', release.version),
       row('Released', releasedOn(release)),
       row('On this channel', fmtDay(release.publishedAt)),
-      row('Channel', h('span', { class: 'mono-ish' }, cs.channel), cs.index?.mirror ? h('span', { class: 'fact-note' }, ' · independent mirror') : null),
+      row('Channel', ...(() => { const [a, ...b] = String(cs.index?.name || cs.channel).split(','); return [a.trim(), b.length ? [', ', h('span', { class: 'nowrap' }, b.join(',').trim())] : null]; })()),
       row('Files', `${plural(release.files.length, 'file')}, ${fmtBytes(total)}`),
       release.source?.url ? row('Upstream', upstreamLink(release.source.url)) : null,
       licName ? row('License', h('a', { href: '#license', onclick: (e) => { e.preventDefault(); const d = document.getElementById('license'); if (d) { d.open = true; d.scrollIntoView({ block: 'center' }); } } }, licName)) : null),
@@ -1036,7 +1124,7 @@ function releaseFacts(cs, x) {
  */
 function recordCard(version, rec, getPanel) {
   let key = '', rx = null, rxBody = null, checksN = null, zb = null;
-  const put = (...kids) => clear(rec).append(h('p', { class: 'rk' }, 'Recorded on X Layer'), ...kids);
+  const put = (...kids) => clear(rec).append(h('p', { class: 'rk' }, 'The release record'), ...kids);
   const self = {
     none(msg) { if (key !== 'none:' + msg) { key = 'none:' + msg; put(h('p', { class: 'rv wait' }, msg)); } },
     update(cs, x) {
@@ -1050,16 +1138,18 @@ function recordCard(version, rec, getPanel) {
           rxBody = h('div', { class: 'rx-body' }, h('p', { class: 'rx-wait' }, 'Reading the receipt from X Layer…'));
           // exam 3, T2: an explorer can stop a browser at a "Verify you are human" page, so the receipt is shown here,
           // expanded, as X Layer returned it: the record can be checked without leaving this page
-          rx = h('section', { class: 'receipt open' }, h('h3', { class: 'rx-h' }, 'The receipt, as X Layer returned it to this browser'), rxBody);
+          rx = h('section', { class: 'receipt open' }, h('h3', { class: 'rx-h' }, 'The receipt, as X Layer returned it to this browser'),
+            h('p', { class: 'rx-rec' }, 'Recorded in block ', ext(explorerBlock(r.block), fmtN(r.block)), ' by transaction ', ext(okxExplorerTx(r.tx), h('code', {}, shortHash(r.tx, 6))), '.'), rxBody);
           checksN = h('span', {}, '');
           zb = zhengBlock(() => cs, { size: 's', title: 'This channel, checked in this browser', gloss: false, tier: false });
           const lie = h('button', { type: 'button', class: 'btn ghost sm' }, 'Try it with a lying node');
           lie.onclick = () => { const pn = getPanel(); if (pn) { pn.el.scrollIntoView?.({ block: 'center' }); pn.ui().run('lying'); } };
           const hashes = h('div', { class: 'hashes' }, h('h3', { class: 'rx-h' }, 'SHA-256 of every file, as recorded'),
-            h('ul', {}, x.release.files.map((f) => h('li', {}, h('span', { class: 'h-name' }, fileName(f.name)), h('code', { class: 'hex', title: f.sha256 }, hexGroups(f.sha256)), copyBtn(f.sha256, `Copy the SHA-256 of ${f.name}`)))));
+            h('ul', {}, x.release.files.map((f) => h('li', {}, h('span', { class: 'h-name' }, fileLabel(f.name)), h('code', { class: 'hex', title: f.sha256 }, hexGroups(f.sha256)), copyBtn(f.sha256, `Copy the SHA-256 of ${f.name}`)))));
+          // in words first; the block and the transaction are one click away, in Verification's receipt
           put(
-            h('p', { class: 'rv' }, 'Recorded in block ', ext(explorerBlock(r.block), fmtN(r.block)), ' by transaction ', ext(okxExplorerTx(r.tx), h('code', {}, shortHash(r.tx, 6))), '.'),
-            h('p', { class: 'rt' }, 'Never rewritten since. ', checksN),
+            h('p', { class: 'rv' }, `Recorded on X Layer · ${fmtDay(r.time)} · never changed since`),
+            h('p', { class: 'rt' }, checksN),
             h('details', { class: 'vmore' }, h('summary', {}, svg(ICON.refuse.replace('m9.5 10 5 5M14.5 10l-5 5', 'm9 12 2.2 2.2L15.5 10')), h('span', { class: 'vm-t' }, 'Verification'), h('span', { class: 'vm-d' }, 'Every file’s SHA-256, the receipt and the five checks')),
               h('div', { class: 'vmore-in' },
                 rx,
@@ -1103,7 +1193,8 @@ function downloadPanel(cs, version, files, strokes, uis) {
   const phone = PHONE.matches || S.device?.os === 'android' || S.device?.os === 'ios';
   const share = (navigator.share || navigator.clipboard) && phone
     ? h('button', { type: 'button', class: 'btn primary send' }, svg(ICON.send), h('span', {}, 'Send to my computer')) : null;
-  const el = h('div', { class: `dl-main${share ? ' sends' : ''}` }, h('div', { class: 'choose' }, osRow, archRow), share, slot);
+  const choose = h('div', { class: 'choose' }, osRow, archRow);
+  const el = h('div', { class: `dl-main${share ? ' sends' : ''}` }, choose, share, slot);
   let cur = null;
   const draw = () => {
     const p = platformOf(cur.f.name);
@@ -1111,12 +1202,14 @@ function downloadPanel(cs, version, files, strokes, uis) {
     const mine = installers.filter((f) => platformOf(f.name).os === p.os).sort((a, b) => ARCH_ORDER.indexOf(platformOf(a.name).arch) - ARCH_ORDER.indexOf(platformOf(b.name).arch) || platformOf(a.name).musl - platformOf(b.name).musl);
     clear(archRow).append(...(mine.length > 1 ? mine.map((f) => { const q = platformOf(f.name); return h('button', { type: 'button', class: f === cur.f ? 'on' : '', 'aria-pressed': String(f === cur.f), onclick: () => select(f) }, `${q.arch || 'other'}${q.musl ? ' · musl' : ''}`); }) : []));
     archRow.hidden = mine.length < 2;
+    // a release with no platform builds (a tarball, a checksums file) has nothing to choose between
+    osRow.hidden = osRow.childElementCount < 2;
+    choose.hidden = osRow.hidden && archRow.hidden;
   };
   function select(f, { run = null } = {}) {
     if (cur?.f === f) { if (run) cur.ui.run('real', run); return; }
     cur?.ui.stop(); cur?.stroke.destroy();
-    const label = platformOf(f.name).label || f.name;
-    cur = mainFile(f, label, { cs, version, strokes, uis });
+    cur = mainFile(f, platformOf(f.name).label, { cs, version, strokes, uis });
     clear(slot).append(cur.el);
     draw();
     if (run) cur.ui.run('real', run);
@@ -1140,17 +1233,22 @@ function mainFile(f, label, { cs, version, strokes, uis }) {
   const stroke = new Stroke(cv, strokeOf(f.sha256), { blocks: n, joints: exactJoints(f.size), ticks: PHONE.matches ? 'ticks' : 'numbers', seams: true, fill: 0.8, wet: 36, wrongBand: 36, trace: 'ink2', line: 1.8, tone: 30 });
   strokes.push(stroke);
   const status = h('div', { class: 'dl-status', 'aria-live': 'polite' });
-  const btn = h('button', { type: 'button', class: 'btn primary big' }, svg(ICON.download), h('span', {}, `Download for ${label}`));
+  const btn = h('button', { type: 'button', class: 'btn primary big' }, svg(ICON.download), h('span', {}, label ? `Download for ${label}` : `Download ${f.name}`));
   const cancel = h('button', { type: 'button', class: 'btn ghost sm cancel', hidden: true }, 'Cancel');
   // no file of a release is handed over before that release's X Layer record has checked out in this browser
   const ui = downloadUI(f, stroke, status, [btn], cancel, { gate: () => recordGate(cs, version), keep: btn });
   uis?.push(ui);
   btn.onclick = () => ui.run('real');
+  // at rest: a thin track of the file's blocks, no empty outline; the stroke appears, and inks, once a download starts
+  const track = h('div', { class: 'blk-track' }, h('p', { class: 'blk-k' }, `${plural(n, 'block')} · each checked before it’s saved`), h('div', { class: 'blk-bar', 'aria-hidden': 'true' }, Array.from({ length: n }, () => h('i'))));
+  const strokeWrap = h('div', { class: 'fstroke', hidden: true }, cv);
+  const run0 = ui.run.bind(ui);
+  ui.run = (...a) => { strokeWrap.hidden = false; track.hidden = true; return run0(...a); };
   const el = h('section', { class: 'yours' }, h('div', { class: 'file big' },
-    h('div', { class: 'dl-act' }, h('div', { class: 'btns' }, btn, cancel), h('p', { class: 'dl-meta' }, h('span', { class: 'fsize' }, fmtBytes(f.size)), ' · checked block by block before it’s saved')),
-    h('div', { class: 'fstroke' }, cv),
+    h('div', { class: 'dl-act' }, h('div', { class: 'btns' }, btn, cancel), h('p', { class: 'dl-meta' }, h('span', { class: 'fsize' }, fmtBytes(f.size)))),
+    track, strokeWrap,
     status,
-    h('div', { class: 'fmeta' }, h('p', { class: 'fname' }, fileName(f.name)))));
+    h('div', { class: 'fmeta' }, h('p', { class: 'fname' }, fileLabel(f.name)))));
   return { el, stroke, ui, button: btn, f };
 }
 
@@ -1170,7 +1268,7 @@ function buildsTable(files, panel) {
       go.onclick = () => { panel.select(f, { run: { save: true } }); panel.el.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); };
       return h('tr', { class: 'file build' },
         h('td', { class: 'plat' }, svg(ICON[PLAT_ICON[p.os] || 'file']), h('span', { class: 'plat-t' }, h('span', {}, p.os || 'Other'), arch ? h('span', { class: 'plat-a' }, `${arch}${p.musl ? ', musl' : ''}`) : null)),
-        h('td', { class: 'fname' }, fileName(f.name)),
+        h('td', { class: 'fname' }, fileLabel(f.name)),
         h('td', { class: 'fsize num' }, fmtBytes(f.size)),
         h('td', { class: 'go' }, go));
     }))));
@@ -1259,11 +1357,17 @@ function fileBlock(f, { big = false, twins = [], strokes, cs, version, uis = nul
   return { el, stroke, ui, button: dlBtn };
 }
 
+/** "All 17 blocks checked." (the acceptance words); one block reads as one */
+const allBlocks = (n) => (n === 1 ? 'Its one block checked.' : `All ${plural(n, 'block')} checked.`);
+
 function failText(e) {
   const code = e?.code, msg = String(e?.message || e);
   const m = /block (\d+) of (\d+)/.exec(msg), b = /block (\d+) has/.exec(msg);
   if (code === 'aborted') return { main: 'Cancelled. Nothing was saved.', sub: '' };
   if (code === 'record-unreachable') return { kind: 'lost', main: 'Can’t reach X Layer right now, so nothing was downloaded.', sub: 'This release’s record has to check out in this browser before any file from it is saved, and X Layer did not answer. Nothing was saved. Try again in a minute.' };
+  if (code === 'checks-unreachable') return { kind: 'lost', main: 'Can’t reach X Layer right now, so nothing was downloaded.', sub: 'All five checks have to pass in this browser before any file is saved, and X Layer did not answer one of them. Nothing was saved.', retry: true };
+  if (code === 'checks-split') return { main: 'X Layer’s two operators gave different answers for this channel, so nothing was downloaded.', sub: 'Nothing here is marked checked, and nothing was saved. Don’t trust this page right now: one of them may be lying, or out of sync.', retry: true };
+  if (code === 'checks-bad') return { main: 'One of the five checks did not pass, so nothing was downloaded.', sub: 'Nothing was saved. Don’t download from this channel until its publisher fixes it.' };
   if (code === 'record-bad') return { main: 'This release’s X Layer record did not check out, so nothing was downloaded.', sub: 'Nothing was saved. Don’t download from this release until its publisher fixes it.' };
   if (code === 'unavailable' && m) return /hash-mismatch/.test(msg)
     ? { main: `Block ${m[1]} didn’t match its fingerprint, so it was refused. Nothing was saved.`, sub: 'No node returned a copy whose SHA-256 matched its name.', block: Number(m[1]) - 1 }
@@ -1272,6 +1376,8 @@ function failText(e) {
   if (code === 'whole-mismatch') return { main: 'The assembled file doesn’t match the SHA-256 in the record, so it was refused. Nothing was saved.', sub: '' };
   if (code === 'manifest-mismatch') return { main: 'TapeRelay’s manifest doesn’t describe the file in the record, so nothing was downloaded.', sub: msg };
   if (code === 'bad-index') return { main: 'TapeRelay’s block list for this file is malformed, so nothing was downloaded.', sub: msg };
+  if (/hash-mismatch/.test(`${code} ${msg}`)) return { main: 'Every node that answered sent altered blocks, so nothing was saved.', sub: 'Each block is named by its SHA-256, and no copy matched its name. This is not an outage: tell the publisher.' };
+  if (/not-found/.test(`${code} ${msg}`)) return { main: 'No node had this file’s blocks, so nothing was saved.', sub: 'TapeRelay’s nodes answered “not found”. The publisher may need to upload this release again.' };
   return { kind: 'lost', main: 'TapeRelay couldn’t be reached, so nothing was saved.', sub: `Try again in a minute. (${code || msg})` };
 }
 
@@ -1299,8 +1405,9 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
   const busy = (on) => { for (const b of buttons) b.hidden = on && !(watching && b === keep); cancel.hidden = !on; };
   const stopClock = () => { clearInterval(clock); clock = 0; };
   const end = () => { ctl = null; watching = false; saveAsked = false; stopClock(); busy(false); };
+  let started = 0;
   cancel.onclick = () => {
-    if (!ctl) return;
+    if (!ctl || performance.now() - started < 800) return;   // break-1 #5: the second click of a double-click lands here
     const c = ctl;
     runId++;                                   // the run's later callbacks, progress and errors are ignored from here on
     end();
@@ -1364,25 +1471,26 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
       stopClock();
       stroke.setBlocks(seen.blocks); stroke.setChecked(seen.blocks);
       kept = seen;
-      const head = `All ${plural(seen.blocks, 'block')} checked. This is the file the publisher released.`;
-      const when = `checked block by block in this browser at ${fmtClock(seen.at)}, from ${servedText(seen.servedBy)}; its SHA-256 equals the X Layer record, which this browser checked.`;
+      const head = `${allBlocks(seen.blocks)} This is the file the publisher released.`;
+      const when = `checked block by block in this browser at ${fmtClock(seen.at)}, from TapeRelay; its SHA-256 equals the X Layer record, which this browser checked.`;
       if (saveNow || saveAsked) { say(head, `Saved as ${f.name}: ${fmtBytes(f.size)}, ${when}`, 'ok'); save(seen); }
       else say(head, plain ? `Every block matched the X Layer record in this browser at ${fmtClock(seen.at)}.${note ? ' Nothing was saved.' : ''}` : `${fmtBytes(f.size)}, ${when}${note ? ' Nothing was saved.' : ''}`, 'ok', plain ? null : h('div', { class: 'after' }, saveBtn(seen), ...(after ? after() : [])));
       return;
     }
-    const client = createClient({ fetch: boundFetch(signal, t.onBytes) });
+    const known = lineKnownFast(), gate1 = adaptiveGate({ start: known ? 3 : 1, max: lineConcurrency() });
+    const client = createClient({ fetch: gate1.wrap(boundFetch(signal, t.onBytes)), ...(known ? {} : { timeoutMs: 240000 }) });
     const r = await downloadVerified({ client, servers: f.servers, manifestHash: f.manifest, file: f, signal, concurrency: lineConcurrency(), onStart: t.onStart, onProgress: t.onProgress });
     if (id !== runId) return;
     remember(f, r);
     stopClock();
     stroke.setChecked(r.blocks);
     kept = r;
-    const secs = t.secs().toFixed(1), head = `All ${plural(r.blocks, 'block')} checked. This is the file the publisher released.`;
+    const secs = Math.max(1, Math.round(t.secs())), head = `${allBlocks(r.blocks)} This is the file the publisher released.`;
     if (saveNow || saveAsked) {
-      say(head, `Saved as ${f.name}: ${fmtBytes(f.size)} in ${secs} s, from ${servedText(r.servedBy)}. Its SHA-256 equals the X Layer record, which this browser checked.`, 'ok');
+      say(head, `Saved as ${f.name}: ${fmtBytes(f.size)} in ${secs} s, from TapeRelay. Its SHA-256 equals the X Layer record, which this browser checked.`, 'ok');
       save(r);
     } else {
-      say(head, plain ? `Every block matched the X Layer record in this browser, in ${secs} s.${note ? ' Nothing was saved.' : ''}` : `${fmtBytes(f.size)} from ${servedText(r.servedBy)} in ${secs} s; its SHA-256 equals the X Layer record, which this browser checked.${note ? ' Nothing was saved.' : ''}`, 'ok', plain ? null : h('div', { class: 'after' }, saveBtn(r), ...(after ? after() : [])));   // plain: the window has its own Download
+      say(head, plain ? `Every block matched the X Layer record in this browser, in ${secs} s.${note ? ' Nothing was saved.' : ''}` : `${fmtBytes(f.size)} from TapeRelay in ${secs} s; its SHA-256 equals the X Layer record, which this browser checked.${note ? ' Nothing was saved.' : ''}`, 'ok', plain ? null : h('div', { class: 'after' }, saveBtn(r), ...(after ? after() : [])));   // plain: the window has its own Download
     }
   }
 
@@ -1457,7 +1565,7 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
     if (!(altered > 0 && fromBad === 0)) throw Object.assign(new Error(`${altered} altered, ${fromBad} accepted from ${liar}`), { code: 'demo' });
     stroke.setChecked(r.blocks);
     kept = r;
-    say(`All ${plural(r.blocks, 'block')} checked. This is the file the publisher released.`,
+    say(`${allBlocks(r.blocks)} This is the file the publisher released.`,
       `${liar} sent ${plural(altered, 'altered answer')}, and every one was refused, so none of its bytes are in this file. Assembled from ${servedText(r.servedBy)} in ${((performance.now() - t0) / 1000).toFixed(1)} s.`, 'ok', demoNote(), h('div', { class: 'after' }, saveBtn(kept)));
   }
   const demoNote = () => h('p', { class: 'demo-note' }, `A demonstration: this page changed ${nodeName(String(f.servers[0]).split(':')[0])}’s answers on purpose.`);
@@ -1476,7 +1584,7 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
       }
       const c = new AbortController(), id = ++runId;
       kept = null;
-      ctl = c; watching = mode === 'real' && !saveNow; saveAsked = false;
+      ctl = c; watching = mode === 'real' && !saveNow; saveAsked = false; started = performance.now();
       busy(true);
       stroke.reset();
       if (stroke.o.blocks !== n0) stroke.setBlocks(n0);
@@ -1494,16 +1602,63 @@ function downloadUI(f, stroke, status, buttons, cancel, { autoSave = true, after
         const x = e?.code === 'demo' ? { main: `The demonstration didn’t go as expected: ${e.message}.`, sub: 'Nothing was saved.' } : failText(e);
         if (/^record-/.test(e?.code || '')) stroke.reset();
         if (x.block != null) stroke.setCut(x.block);
-        say(x.main, x.sub, e?.code === 'aborted' ? 'run' : x.kind || 'refuse', mode === 'lying' ? demoNote() : null);
+        say(x.main, x.sub, e?.code === 'aborted' ? 'run' : x.kind || 'refuse', mode === 'lying' ? demoNote() : null, x.retry ? h('div', { class: 'after' }, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => location.reload() }, 'Check again')) : null);
         end(); onEnd?.(false);
       });
     },
   };
 }
 
+
+// ---------- break-1 #6: a dropped file is hashed in steps, with progress, never all at once ----------
+const MAX_CHECK = 2 * 1024 ** 3;
+async function hashFile(file, onProgress) {
+  if (file.size > MAX_CHECK) throw Object.assign(new Error('too big'), { code: 'too-big' });
+  const hsh = sha256.create();
+  let done = 0, last = 0;
+  const reader = file.stream().getReader();
+  for (;;) {
+    const { value, done: end } = await reader.read();
+    if (end) break;
+    hsh.update(value); done += value.byteLength;
+    if (performance.now() - last > 120) { last = performance.now(); onProgress?.(done); await new Promise((r) => setTimeout(r, 0)); }
+  }
+  return [...hsh.digest()].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// ---------- break-1 #8: X Layer reads, kinder to a shared address ----------
+// Every page read of an RPC operator (TapeKit's kernel and src/shared both use the global fetch) goes through here: an
+// HTTP 429 is asked again after a backoff with jitter, a few times, before it counts as no answer; and identical reads
+// in flight at the same moment are sent once and shared.
+(() => {
+  const base = globalThis.fetch?.bind(globalThis);
+  if (!base) return;
+  const hosts = new Set(OPERATORS.map((o) => { try { return new URL(o.url).host; } catch { return ''; } }));
+  const flying = new Map();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function withRetry(url, init) {
+    for (let i = 0; ; i++) {
+      const res = await base(url, init);
+      if (res.status !== 429 || i >= 4 || init?.signal?.aborted) return res;
+      const after = Number(res.headers.get('retry-after'));
+      await sleep(Number.isFinite(after) && after > 0 ? Math.min(after, 8) * 1000 : 400 * 2 ** i + Math.random() * 400);
+    }
+  }
+  globalThis.fetch = (input, init) => {
+    let url;
+    try { url = new URL(typeof input === 'string' ? input : input.url, location.href); } catch { return base(input, init); }
+    if (!hosts.has(url.host) || (init?.method || 'GET').toUpperCase() !== 'POST' || typeof init?.body !== 'string') return base(input, init);
+    const key = `${url.href} ${init.body}`;
+    if (!init.signal && flying.has(key)) return flying.get(key).then((r) => r.clone());
+    const p = withRetry(input, init);
+    if (!init.signal) { flying.set(key, p); p.finally(() => flying.delete(key)).catch(() => {}); }
+    return init.signal ? p : p.then((r) => r.clone());
+  };
+})();
+
 // ---------- Check a file ----------
 function checkView(vc = viewChannel({})) {
-  const viaName = h('span', {}, '');
+  const viaName = h('strong', {}, 'This channel');
   const input = h('input', { type: 'file', id: 'pick', class: 'sr-file', tabindex: '-1' });
   const chooser = h('button', { type: 'button', class: 'btn primary', onclick: () => input.click() }, tipSvg(), h('span', {}, 'Choose a file'));
   const cvWrap = h('div', { class: 'check-ink' });
@@ -1526,10 +1681,10 @@ function checkView(vc = viewChannel({})) {
   };
   // read: every release record of the channel was fetched and checked (state ok, or bad for one that did not check
   // out); settled: that, or the channel stopped (X Layer did not answer, or its records could not be read)
-  const readAll = (cs) => ['ok', 'bad'].includes(checkOf(cs, 'releases')?.state);
-  const settled = (cs) => readAll(cs) || !!cs.error || checkOf(cs, 'releases')?.state === 'unreach';
+  const readAll = (cs) => cs.finished && !cs.split && progressOf(cs).passed === 5;   // break-1 #2: all five checks, in this tab
+  const settled = (cs) => readAll(cs) || cs.finished || !!cs.error || progressOf(cs).failed != null;
   // the name this page features it under first, so the line doesn't change names once the channel's own index is read
-  const label = (cs) => { const nm = (cs === S.feat ? S.featName : cs.name) || channelName(cs); return `channel ${cs.channel}${nm ? ` (${nm})` : ''}`; };
+  const label = (cs) => { const nm = ((cs === S.feat ? S.featName : cs.name) || channelName(cs) || '').split(',')[0].trim(); const mirror = !!cs.index?.mirror || /mirror/i.test((cs === S.feat ? S.featName : cs.name) || ''); return nm ? `the ${nm} ${mirror ? 'mirror' : 'channel'}` : 'this page’s channel'; };
   const nextChange = () => new Promise((r) => S.own.waiters.push(() => { r(); return true; }));
   const over = (on) => zone.classList.toggle('over', on);
   zone.addEventListener('dragover', (e) => { e.preventDefault(); over(true); });
@@ -1544,10 +1699,19 @@ function checkView(vc = viewChannel({})) {
     prompt.hidden = true; again.hidden = true;
     zone.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     clear(cvWrap);
-    clear(out).append(h('p', { class: 'st run' }, h('strong', {}, `Computing the SHA-256 of ${file.name} in this browser…`), h('span', { class: 'st-sub' }, fmtBytes(file.size))));
+    const put0 = (main, sub) => clear(out).append(h('p', { class: 'st run' }, h('strong', {}, main), h('span', { class: 'st-sub' }, sub)));
+    put0(`Computing the SHA-256 of ${file.name} in this browser…`, fmtBytes(file.size));
     await new Promise((r) => setTimeout(r, 30));
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const sha = sha256HexOf(bytes);
+    let sha;
+    try { sha = await hashFile(file, (done) => { if (id === runId) put0(`Computing the SHA-256 of ${file.name} in this browser… ${Math.floor((done / Math.max(1, file.size)) * 100)}%`, fmtBytes(file.size)); }); }
+    catch (e) {
+      if (id !== runId) return;
+      clear(out).append(h('div', { class: 'verdict lost' }, h('h2', {}, e?.code === 'too-big' ? 'This file is too large to check in a browser.' : 'This file couldn’t be read.'),
+        h('p', { class: 'v-main' }, e?.code === 'too-big' ? `It is ${fmtBytes(file.size)}; this page checks files up to ${fmtBytes(MAX_CHECK)}. Check it from your terminal instead, with no key and no wallet:` : `Your browser couldn’t read ${file.name} (${reasonOf(e)}). Nothing was sent anywhere. Try it again, or check it from your terminal:`),
+        cmdLine(`unswappable check ${file.name.includes(' ') ? `"${file.name}"` : file.name} ${vc.channel || S.here.channel || '<channel>'}`)));
+      again.hidden = false;
+      return;
+    }
     if (id !== runId) return;
     // no verdict until every channel this page searches has been read and checked; meanwhile, say which ones
     let shown = '';
@@ -1568,9 +1732,15 @@ function checkView(vc = viewChannel({})) {
     const n = blocksOf(file.size);
     const draw = (desc, opts) => { stroke?.destroy(); const cv = h('canvas', { class: 'check-cv' }); clear(cvWrap).append(cv); stroke = new Stroke(cv, desc, { blocks: n, joints: exactJoints(file.size), ticks: 'ticks', fill: 0.8, wet: 34, ...opts }); return stroke; };
     for (const cs of list) {
+      if (!readAll(cs)) continue;   // break-1 #2: a match only from a channel whose five checks all passed in this tab
       for (const [v, x] of cs.releases) {
         const hit = x.release.files.find((f) => f.sha256 === sha);
         if (!hit) continue;
+        if (latestEntry(cs)?.version !== v) {
+          const a = await agreeOn(cs, v);
+          if (id !== runId) return;
+          if (!a.ok) { clear(out).append(h('div', { class: 'verdict lost' }, h('h2', {}, 'Can’t check this file right now.'), h('p', { class: 'v-main' }, a.split || !a.silent ? SPLIT : `${NO_REACH} X Layer’s operators didn’t both answer for this release’s record.`), shaLine(sha))); again.hidden = false; return; }
+        }
         // the record's outline, filled by the file in hand: the same SHA-256 draws the same stroke
         draw(strokeOf(hit.sha256)).setChecked(n);
         const relLink = h('a', { href: releaseHref(cs, v) }, x.release.title);
@@ -1589,12 +1759,13 @@ function checkView(vc = viewChannel({})) {
     if (!list.length || unread.length) {
       const stuck = unread.length ? unread : [S.own];
       // X Layer did not answer (or nothing says otherwise): "can't reach"; a channel that answered but can't be read: say why
-      const silent = stuck.some((cs) => cs.unreachable || checkOf(cs, 'releases')?.state === 'unreach') || !stuck.some((cs) => cs.error);
+      const split = stuck.some((cs) => cs.split);
+      const silent = !split && (stuck.some((cs) => cs.unreachable || checkOf(cs, 'releases')?.state === 'unreach') || !stuck.some((cs) => cs.error));
       const why = stuck.filter((cs) => cs.error).map((cs) => `${label(cs)}: ${cs.error}`).join('; ');
       draw(strokeOf(sha));
       clear(out).append(h('div', { class: 'verdict lost' },
         h('h2', {}, 'Can’t check this file right now.'),
-        h('p', { class: 'v-main' }, silent
+        h('p', { class: 'v-main' }, split ? `${SPLIT} So this page can’t say whether this file is one of their releases.` : silent
           ? `${NO_REACH} This page couldn’t read every release record from X Layer, so it can’t say whether this file is one of them.`
           : `Not every channel this page searches could be checked (${why}), so it can’t say whether this file is one of their releases.`),
         h('p', {}, 'Try again in a minute, or run the command-line check at the foot of this page.'),
@@ -1622,9 +1793,9 @@ function checkView(vc = viewChannel({})) {
   const el = h('section', { class: 'checkfile' },
     h('div', { class: 'cf-head' }, h('h1', {}, 'Is this the file they released?'),
       h('p', { class: 'lede' }, 'Drop a file you already have. Your browser computes its SHA-256 and looks for it in every release this channel recorded. The file never leaves your device.'),
-      vc.own ? null : h('p', { class: 'via' }, h('strong', {}, `Channel ${vc.channel}`), viaName, '. Shown inside Unswappable’s page, checked in this browser. ', ownSiteLink(vc.channel, '/check'))),
+      vc.own ? null : h('p', { class: 'via' }, viaName, '. Shown inside Unswappable’s page, checked in this browser. ', ownSiteLink(vc.channel, '/check'))),
     zone, input, z.el);
-  return { el, update() { z.update(); const cs = vc.own ? null : vc.cs(); if (cs && viaName.textContent !== (channelName(cs) ? `, ${channelName(cs)}` : '')) viaName.textContent = channelName(cs) ? `, ${channelName(cs)}` : ''; setTitle(vc.own ? 'Check a file on Unswappable' : `Check a file · channel ${vc.channel} on Unswappable`); }, destroy() { stroke?.destroy(); z.destroy(); } };
+  return { el, update() { z.update(); const cs = vc.own ? null : vc.cs(); if (cs && viaName.textContent !== channelLabel(cs)) viaName.textContent = channelLabel(cs); setTitle(vc.own ? 'Check a file on Unswappable' : `Check a file · channel ${vc.channel} on Unswappable`); }, destroy() { stroke?.destroy(); z.destroy(); } };
 }
 
 // ---------- How it works: the guarantees, each with its live proof, then the limits and the publisher's path ----------

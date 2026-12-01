@@ -40,4 +40,6 @@ export const ICON = {
 };
 
 /** the app tile on a release page: a generic command-line glyph on a rounded square */
-export const APP_TILE = '<svg class="app-glyph" viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m14 18 7 6-7 6M25 31h9"/></svg>';
+// a neutral command-line tile (not the publisher's logo, which this page does not have): a small window with its title
+// bar, a prompt and a cursor, drawn with the site's round line ends
+export const APP_TILE = '<svg class="app-glyph" viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="9.5" width="35" height="29" rx="6" stroke-width="2.2"/><path d="M6.5 17h35" stroke-width="2" opacity=".5"/><circle cx="12" cy="13.3" r="1.15" fill="currentColor" stroke="none" opacity=".7"/><circle cx="16.2" cy="13.3" r="1.15" fill="currentColor" stroke="none" opacity=".7"/><path d="m14 23.5 5.2 4.2-5.2 4.2" stroke-width="2.6"/><path d="M23.5 32h8.5" stroke-width="2.6"/></svg>';

@@ -1127,3 +1127,78 @@ th.sr-th { text-align: right; }
 .app-head { position: relative; }
 .badge-pop { position: static; }
 .badge-pop .pop { left: 0; top: calc(100% + 8px); width: min(420px, 100%); }
+
+/* ======================================================================================================================
+   Round 8: the final polish
+   ==================================================================================================================== */
+.nav-a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; color: var(--ink-2); font-size: 16.5px; text-decoration: none; }
+.nav-a:hover { color: var(--ink); background: oklch(0.17 0.01 60 / .045); }
+.nav-a.here { color: var(--ink); font-weight: 800; }
+.win-shot { aspect-ratio: auto; }
+.hl-win picture { display: block; }
+
+/* three benefits, each with a crop of a real state of the product */
+.vig-list { margin-top: clamp(40px, 5vw, 60px); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(28px, 3.5vw, 48px); align-items: start; }
+.vigs h2 { margin: 0 auto; text-align: center; max-width: 18ch !important; }
+.vig-fig { margin: 0; border-radius: 14px; overflow: hidden; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 18px 36px -26px oklch(0.25 0.03 60 / .45); }
+.vig-img { display: block; width: 100%; height: auto; }
+.vig h3 { margin-top: 20px; font-size: 20px; line-height: 1.2; }
+.vig p { margin-top: 6px; color: var(--ink-2); font-size: 17px; line-height: 1.5; }
+
+/* the release page at rest: a thin track of blocks instead of an empty outline */
+.fstroke[hidden], .blk-track[hidden] { display: none; }
+.blk-track { margin-top: 18px; }
+.blk-k { color: var(--ink-2); font-size: 15.5px; }
+.blk-bar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; height: 6px; margin-top: 9px; }
+.blk-bar i { border-radius: 3px; background: oklch(0.36 0.09 258 / .16); }
+
+/* the right column's second card */
+.how-dl { padding: 20px 22px; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--line); }
+.how-dl h2 { font-size: 18px; line-height: 1.25; }
+.how-dl ol { margin: 12px 0 0; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 12px; }
+.how-dl li { position: relative; padding-left: 34px; color: var(--ink-2); font-size: 15.5px; line-height: 1.45; counter-increment: s; }
+.how-dl li::before { content: counter(s); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent-wash); color: var(--accent); font-size: 14px; font-weight: 800; }
+.how-dl li strong { color: var(--ink); }
+
+/* file names: in full on a desktop; on a phone start…end on one line, the whole name on a tap */
+.fn-short { display: none; }
+.rx-rec { margin: 0 0 12px; color: var(--ink); font-size: 16px; font-weight: 800; }
+.app-glyph { width: 46px; height: 46px; }
+@media (max-width: 1023px) { .vig-list { grid-template-columns: minmax(0, 1fr); max-width: 560px; margin-inline: auto; } }
+@media (max-width: 599px) {
+  .fn { cursor: pointer; }
+  .fn-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .fn-short { display: inline; white-space: nowrap; }
+  .fn.open .fn-full { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal; }
+  .fn.open .fn-short { display: none; }
+  .app-glyph { width: 38px; height: 38px; }
+}
+
+.dl-main .choose[hidden] { display: none; }
+
+/* break-1 #3: the hero is a screenshot, and says so; grey with a badge until this tab's own checks have passed */
+.win { position: relative; }
+.hl-win .win-shot { transition: filter 600ms var(--ease-out), opacity 600ms var(--ease-out); }
+.hl-win:not(.live-ok) .win-shot { filter: grayscale(1) contrast(.9); opacity: .78; }
+.win-badge { position: absolute; z-index: 2; top: 52px; right: 12px; padding: 5px 11px; border-radius: 99px; background: var(--paper); box-shadow: 0 0 0 1px var(--line), 0 4px 12px -6px oklch(0.25 0.02 60 / .4); color: var(--ink); font-size: 14px; font-weight: 800; }
+.hl-win.live-ok .win-badge { display: none; }
+.win-cap { display: block; margin-top: 14px; color: var(--ink-2); font-size: 16px; }
+.win-cap .watch-also { color: var(--accent); font-weight: 800; text-decoration: none; }
+.win-cap .watch-also:hover { text-decoration: underline; }
+/* break-1 #11: a channel's own first paint */
+.first-wait { max-width: var(--max); margin: 0 auto; padding: clamp(48px, 8vw, 120px) var(--gutter); }
+.first-h { margin-top: 8px; font-size: clamp(2.2rem, 4.6vw, 3.8rem); line-height: 1.02; letter-spacing: -0.026em; }
+.first-wait .lede { margin-top: 16px; font-size: 19px; }
+/* break-1 #15: a long version wraps */
+.app-meta .app-ver, .fact dd, .rel-title h1.app-name { overflow-wrap: anywhere; }
+
+/* break-1 #15: a 200-character file name in Check a file breaks instead of widening the page */
+.checkfile .result, .checkfile .result p, .checkfile .result strong, .checkfile .result code { overflow-wrap: anywhere; min-width: 0; }
+.checkfile .result .cmdline { min-width: 0; }
+
+/* r18 overflow audit: the short file name, the live stat and the badge at 320 px */
+.win-badge { font-size: 15px; }
+@media (max-width: 599px) { .rel-lead .file.big .fname { font-size: 18px; } .fn-short { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; } .win-badge { font-size: 14px; } }
+@media (max-width: 359px) { .proof-strip .stat-n { font-size: 1.8rem; } }
+
+@media (max-width: 359px) { .proof-strip .stat-n { font-size: 1.55rem; } }

@@ -8,10 +8,16 @@
 /** true when an error means the check could not run, not that something failed to match */
 export function unreachable(e) {
   if (!e) return false;
+  if (splitView(e)) return false;                                            // break-1 #7: an answer that differs is not "no answer"
   const name = String(e.name || ''), msg = String(e.message || e);
   if (name === 'RpcError' || e.code === 'rpc') return true;                  // src/shared/rpc.mjs, and TapeKit's kernel
   if (name === 'AbortError' || name === 'TimeoutError') return true;
   return /failed to fetch|networkerror|network error|load failed|fetch failed|timed out|timeout|not enough nodes/i.test(msg);
+}
+
+/** true when X Layer's operators answered with different results: a split view, an alarm rather than an outage */
+export function splitView(e) {
+  return !!e && /returned different results|operators disagree|split view/i.test(String(e.message || e));
 }
 
 /** a short reason for a reader, from any error */
@@ -40,6 +46,45 @@ export function boundFetch(signal, onBytes, base = (u, i) => fetch(u, i)) {
     if (!onBytes || !res.body || res.status < 200 || res.status > 599 || !/\/v1\/objects\//.test(String(url)) || typeof TransformStream !== 'function') return res;
     const counted = res.body.pipeThrough(new TransformStream({ transform(chunk, ctl) { try { onBytes(chunk.byteLength); } catch { /* a label only */ } ctl.enqueue(chunk); } }));
     return new Response(counted, { status: res.status, statusText: res.statusText, headers: res.headers });
+  };
+}
+
+/** the browser says this is a fast line (Chrome's NetInfo); Safari and Firefox say nothing, so their line is unknown */
+export function lineKnownFast() {
+  try { const c = navigator.connection; return !!c && c.effectiveType === '4g' && !c.saveData; } catch { return false; }
+}
+
+/**
+ * Block fetches for one download, adaptive (break-1 #4): on a line the browser can't describe, one block at a time
+ * until a block has landed well inside the client's per-object timeout, then up to `max`. Requests waiting here also end
+ * when their own request is aborted. Wrap a fetch with gate.wrap(fetch).
+ */
+export function adaptiveGate({ start = 1, max = 3, fastMs = 15000 } = {}) {
+  let allowed = start, active = 0;
+  const queue = [];
+  const next = () => { while (active < allowed && queue.length) { active++; queue.shift().go(); } };
+  const release = (ms) => { active--; if (ms != null && ms < fastMs && allowed < max) allowed++; next(); };
+  return {
+    get allowed() { return allowed; },
+    wrap(base) {
+      return async (url, init = {}) => {
+        if (!/\/v1\/objects\//.test(String(url))) return base(url, init);
+        await new Promise((go, no) => {
+          const item = { go };
+          queue.push(item); next();
+          init.signal?.addEventListener('abort', () => { const i = queue.indexOf(item); if (i >= 0) { queue.splice(i, 1); no(init.signal.reason || new DOMException('Aborted', 'AbortError')); } }, { once: true });
+        });
+        const t0 = performance.now();
+        let res;
+        try { res = await base(url, init); } catch (e) { release(null); throw e; }
+        if (!res.body || typeof TransformStream !== 'function') { release(performance.now() - t0); return res; }
+        let done = false;
+        const fin = (ok) => { if (!done) { done = true; release(ok ? performance.now() - t0 : null); } };
+        const body = res.body.pipeThrough(new TransformStream({ flush() { fin(true); } }));
+        init.signal?.addEventListener('abort', () => fin(false), { once: true });
+        return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+      };
+    },
   };
 }
 
