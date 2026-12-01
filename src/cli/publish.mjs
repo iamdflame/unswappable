@@ -92,12 +92,23 @@ export const viewerFilesForPlan = viewerFiles;
 /** Publish (or bring up to date) the release-page viewer in a channel's site; returns the number of transactions sent */
 export async function publishViewer(w, container) {
   const files = await viewerFiles();
-  const plan = await planSitePublish({ chain: w, registry: SITE_REGISTRY, container, files, fallback: 'index.html' });
-  if (!plan.txs) { pass('viewer already up to date on chain'); return 0; }
-  info(`publishing the viewer: ${plan.files.filter((f) => f.txs).map((f) => `${f.path} (${f.txs} tx)`).join(', ')}${plan.fallback.txs ? ', fallback index.html' : ''}`);
-  const { sent } = await executeSitePublish({ chain: w, plan, files });
-  pass(`viewer published (${sent} transaction(s))`);
-  return sent;
+  let total = 0;
+  // TapeRelay's writer reads each file back after writing it; an RPC node one block behind can answer with the old state.
+  // The plan is resumable (files already on chain cost nothing), so re-plan and continue a few times before giving up.
+  for (let attempt = 1; ; attempt++) {
+    const plan = await planSitePublish({ chain: w, registry: SITE_REGISTRY, container, files, fallback: 'index.html' });
+    if (!plan.txs) { pass(total ? `viewer published (${total} transaction(s))` : 'viewer already up to date on chain'); return total; }
+    info(`publishing the viewer${attempt > 1 ? ` (resuming, attempt ${attempt})` : ''}: ${plan.files.filter((f) => f.txs).map((f) => `${f.path} (${f.txs} tx)`).join(', ')}${plan.fallback.txs ? ', fallback index.html' : ''}`);
+    try {
+      const { sent } = await executeSitePublish({ chain: w, plan, files });
+      total += sent;
+    } catch (e) {
+      const stale = /写完后|读回/.test(String(e?.message));
+      if (!stale || attempt >= 4) throw e;
+      info(`read-back did not match yet (an RPC node may be a block behind); waiting and resuming`);
+      await new Promise((r) => setTimeout(r, 4000 * attempt));
+    }
+  }
 }
 
 export async function publish(dir, opt) {

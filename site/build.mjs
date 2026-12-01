@@ -18,10 +18,11 @@ const r = await build({
   // the kernel imports Node built-ins only inside Node-only branches (file cache, hashing fallback); browsers never reach them
   external: ['node:*'],
 });
-await copyFile(join(root, 'index.html'), join(dist, 'index.html'));
+// the mark: 正 (Noto Serif SC Black's own five contours), four strokes inked and the last a traced outline
+const { zhengMarkSvg } = await import(new URL('./src/zheng.mjs', import.meta.url));
+await writeFile(join(dist, 'index.html'), (await readFile(join(root, 'index.html'), 'utf8')).replace('<!--MARK-->', zhengMarkSvg({ cls: 'mark' })));
 await copyFile(join(root, 'src/app.css'), join(dist, 'app.css'));
 
-// the mark: 一 (Noto Serif SC Black's own outline) in a 米字格 practice cell, hairline diagonals at 12% ink
 function oklchHex(L, C, hue) {
   const t = (hue * Math.PI) / 180, a = C * Math.cos(t), b = C * Math.sin(t);
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
@@ -29,8 +30,9 @@ function oklchHex(L, C, hue) {
   return '#' + lin.map((x) => { x = Math.min(1, Math.max(0, x)); return Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055)).toString(16).padStart(2, '0'); }).join('');
 }
 const PAPER = oklchHex(0.975, 0.004, 95), INK = oklchHex(0.17, 0.01, 60);
-const ONE = 'M816 550Q816 550 833 535Q850 520 875.5 497Q901 474 929.5 448.5Q958 423 980 402Q978 394 969.5 390Q961 386 948 386H38L29 418H723Z';
-await writeFile(join(dist, 'icon.svg'), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="8" fill="${PAPER}"/><rect x="4.5" y="4.5" width="31" height="31" rx="2" fill="none" stroke="${INK}" stroke-width="2"/><path d="M20 5.5v29M5.5 20h29M5.5 5.5l29 29M34.5 5.5l-29 29" stroke="${INK}" stroke-opacity=".14" stroke-width="1"/><path transform="translate(7.268 31.811) scale(.025237 -.025237)" d="${ONE}" fill="${INK}"/></svg>\n`);
+// the favicon: the same 正 on a paper tile, its hollow stroke drawn heavier so it survives 16 px
+const fav = zhengMarkSvg({ cls: 'f', hollow: 64 }).replace('<svg class="f" viewBox="0 0 64 64" aria-hidden="true">', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="${PAPER}"/>`).replaceAll('currentColor', INK);
+await writeFile(join(dist, 'icon.svg'), `${fav}\n`);
 
 // fonts: Alegreya Sans 500 and 800 (latin) and Noto Serif SC 900 cut to the seven Han glyphs the pages use (OFL 1.1)
 for (const f of await readdir(join(root, 'fonts'))) if (f.endsWith('.woff2')) await copyFile(join(root, 'fonts', f), join(dist, f));

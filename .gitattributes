@@ -1,0 +1,5 @@
+# The viewer's bytes are written to X Layer and checked by hash, so line endings must never change on checkout
+* text=auto eol=lf
+*.jpg binary
+*.png binary
+*.woff2 binary
