@@ -24,8 +24,7 @@ inputs:
     default: ''
   checksums:
     description: Your published SHA-256 sources, comma-separated (a sha256sum-style file URL and/or github:owner/repo@tag). Every file must match, or nothing is published.
-    required: false
-    default: ''
+    required: true
   dry-run:
     description: "true to print the plan and cost without sending anything"
     required: false

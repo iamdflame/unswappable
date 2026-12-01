@@ -57,7 +57,7 @@ ${cases.map((c) => `| [${c.repo} ${c.tag}](${c.upstream}) | ${day(c.upstreamPubl
 |---|---|---|---|---|---|---|---|
 ${full.filter((d) => d.rows.length).map((d) => `| ${d.version} | ${day(d.at)} | ${d.files} | ${d.matched}/${d.files} | ${mb(d.bytes)} | ${num(blocksOf([d]))} | ${d.failedRequests} | ${Object.entries(servedOf([d])).map(([k, v]) => `${k} ×${v}`).join(', ') || '–'} |`).join('\n')}
 
-${sched.length ? `**Every six hours since, from GitHub's servers:** the [proof-log workflow](${REPO}/actions/workflows/proof-log.yml) downloads two files, rotating through every file of every release, and commits the result to the [proof-log branch](${REPO}/blob/proof-log/proof/README.md). ${schedRuns} scheduled run(s) so far, ${when(sched[0].at)} to ${when(sched[sched.length - 1].at)}: ${sched.reduce((a, d) => a + d.matched, 0)} of ${sched.reduce((a, d) => a + d.files, 0)} file(s) matched.
+${sched.length ? `**Every six hours since, from GitHub's servers:** the [proof-log workflow](${REPO}/actions/workflows/proof-log.yml) downloads two files, rotating through every file of every release, and commits the result to the [proof-log branch](${REPO}/blob/proof-log/proof/README.md). ${schedRuns} run(s) of the workflow so far (scheduled, or started by hand), ${when(sched[0].at)} to ${when(sched[sched.length - 1].at)}: ${sched.reduce((a, d) => a + d.matched, 0)} of ${sched.reduce((a, d) => a + d.files, 0)} file(s) matched.
 ` : ''}${sched.length ? `
 | Run | Release | File | Result | Time | Failed block requests |
 |---|---|---|---|---|---|

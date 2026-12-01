@@ -2,7 +2,7 @@
 
 **Unswappable is a download page for software releases that nobody can swap.** The page and its release records live on TapeOut's DeWEB, on X Layer, and the files live on TapeRelay. Each release is recorded on X Layer by the publisher's own circuit, and every visitor's browser checks each block, then the whole file, against that record before saving. No wallet needed.
 
-> Official download pages get swapped. JDownloader's links were repointed in May 2026 ("only the targets of the download links published here pointed to the wrong files"). EmEditor's site served a trojanized installer only to public visitors while its administrators saw the real one (Microsoft, December 2025: "split-view evasion"). Code signing and audits protect the code; nothing protects the page that hands it out.
+> Official download pages get swapped. JDownloader's links were repointed in May 2026 ("only the targets of the download links published here pointed to the wrong files"). EmEditor's site served a trojanized installer only to public visitors while its administrators saw the real one (Microsoft's analysis of the December 2025 incident calls it "split-view evasion"). Code signing and audits protect the code; nothing protects the page that hands it out.
 
 - **Live:** https://1419-2-265.tapekit.org/ (the product) · https://1420-2-265.tapekit.org/ (a real release channel: OKX's onchainos CLI, independent mirror, not affiliated with OKX)
 - **Proof on real releases:** 32 of 32 files of OKX's onchainos v4.6.12 and v4.6.13, downloaded back through TapeRelay, are byte-identical to the SHA-256 GitHub publishes for each asset. Misses and limits are listed beside the hits: [proof/README.md](proof/README.md). A GitHub Action re-checks two files every six hours from GitHub's own servers and logs hits and misses to the [proof-log branch](https://github.com/iamdflame/unswappable/blob/proof-log/proof/README.md).
@@ -52,7 +52,7 @@ npm test                                                       # unit tests for 
 ## Publish your own releases
 
 ```bash
-# 1. The plan and its cost, with no key: your own folder and checksums file, planned against the live mirror channel
+# 1. The plan and its cost, with no key: replace ./dist with the folder that holds your release files and its checksums file
 node bin/unswappable.mjs publish ./dist --channel 1420.2.265 --version v1.2.3 --checksums ./dist/SHA256SUMS --dry-run
 
 # 2. Your own channel. .env holds DEPLOYER_PRIVATE_KEY=0x… (a wallet with ~0.09 OKB on X Layer)
@@ -101,10 +101,10 @@ Use a wallet that holds the channel's circuit and a little OKB, and nothing else
 
 ## TapeOut pieces used
 
-- **Circuits and containers:** the channel is a TapeOut circuit, and its ERC-6551 container holds the site, the files and the history.
-- **DeWEB and TapeKit:** pages and records live on X Layer. TapeKit's kernel does every chain read.
+- **Circuits and containers:** the channel is a TapeOut circuit, and its ERC-6551 container holds the site, the release records and the history. The files themselves are stored on TapeRelay, named by the SHA-256 values in those records.
+- **DeWEB and TapeKit:** pages and records live on X Layer. TapeKit's kernel resolves each channel and reads its files at a pinned block, where two RPC operators must agree. The record check reads the transaction receipt over OKX's RPC, and the no-split-view check compares OKX and dRPC byte for byte.
 - **TapeRelay:** files are stored and served as SHA-256-named blocks.
-- **Prior work we build on:** TapeTape already ships its own app through TapeRelay share links, and signet seals dApp website releases on X Layer. This project is for software publishers' installers and binaries, checked in an ordinary browser with no extension.
+- **Related work:** [signet](https://signetguard.xyz) seals dApp website releases on X Layer and enforces them with a browser extension. Unswappable is for software publishers' installers and binaries, checked in an ordinary browser with no extension.
 
 ## Addresses (X Layer, chain 196)
 

@@ -161,6 +161,8 @@ export async function publish(dir, opt) {
   const version = str(opt.version);
   if (!VERSION_RE.test(version)) { fail(`--version needs a value such as v1.2.3 (letters, digits and . _ + -)${opt.version === true ? '; it was given with nothing after it' : ''}`); return 1; }
   if (opt.channel !== undefined && !str(opt.channel)) { fail('--channel needs a channel name such as 12.2.265'); return 1; }
+  // the publisher's own checksums are what every file is held to; without them there is nothing outside to match
+  if (!str(opt.checksums)) { fail('--checksums is required: every file must equal a SHA-256 you published (a checksums file URL, github:owner/repo@tag, or a local SHA256SUMS file), or nothing is published'); return 1; }
   const dry = !!opt['dry-run'];
   const env = loadEnv();
   const channel = str(opt.channel) || String(env.channel || '');
