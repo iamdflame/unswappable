@@ -421,7 +421,7 @@ function zhengBlock(getCs, { size = 'm', title = 'Checked in this browser', glos
 /** the announcement bar: Unswappable's own release, shipped through Unswappable, and where to get it */
 function announce() {
   const to = S.here.channel === PRODUCT_CHANNEL ? href(`/r/${OWN.version}`) : channelHref(PRODUCT_CHANNEL, `/r/${OWN.version}`);
-  return h('div', { class: 'announce' }, h('p', {}, h('span', { class: 'ann-k' }, 'New'), ' Our own CLI is published with Unswappable too. ', h('a', { href: to }, 'Install it in one command', h('span', { 'aria-hidden': 'true' }, ' →'))));
+  return h('div', { class: 'announce' }, h('p', {}, h('span', { class: 'ann-k' }, 'New'), ' Our own CLI is published with Unswappable too. ', h('a', { href: to }, 'Install it in one command', h('span', { 'aria-hidden': 'true' }, ' →'))));
 }
 const TALK = 'https://github.com/iamdflame/unswappable/issues/new';
 /** the header's menus: [title, [[path or URL, name, one line], …]]; a URL opens outside this page */
@@ -679,7 +679,7 @@ function liveHero(getCs, { label, head, body, hold = false, auto = false, publis
   // the landing shows the finished page (a real screenshot) instead of the live component; the live check is one click
   // away. The line under the buttons says what this browser's own checks found (statusOf), so the first screen states
   // the live result in words; the screenshot stays grey until they pass, and is itself a link to the live release.
-  const also = shot ? h('a', { class: 'watch-also', href: '#/watch' }, 'Watch it check itself', h('span', { 'aria-hidden': 'true' }, ' →')) : null;
+  const also = shot ? h('a', { class: 'watch-also', href: '#/watch' }, 'Watch it check itself', h('span', { 'aria-hidden': 'true' }, ' →')) : null;
   let shotLink = null;   // the screenshot, as a link to the same live release (set where the window is drawn)
   const cap = h('p', { class: 'fr-file' });
   const wrap = h('div', { class: 'hl-file' });
@@ -880,7 +880,7 @@ function landingView(r = {}) {
   const proofStrip = h('section', { class: 'proof-strip', 'aria-label': 'Proof' },
     h('div', { class: 'stats' },
       stat(`${T.matched} of ${T.files}`, 'files byte-identical to GitHub’s own SHA-256'),
-      stat(String(T.releases), `releases recorded on X Layer mainnet`),
+      stat(String(T.releases), `releases recorded on X Layer mainnet`),
       stat(T.tamper.altered != null ? `${T.tamper.altered} of ${T.tamper.altered}` : '-', 'altered objects refused in the tamper test'),
       stat(liveN, liveL)),
     h('p', { class: 'stats-src' }, link('/proof', {}, 'How these were measured'), ' · from the proof log, real releases only'),
