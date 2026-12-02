@@ -45,7 +45,7 @@ Or from a clone:
 git clone https://github.com/iamdflame/unswappable && cd unswappable && npm install
 node bin/unswappable.mjs verify 1420.2.265              # every check above, from X Layer
 node bin/unswappable.mjs verify 1420.2.265 --download   # plus a verified download of every file
-node bin/unswappable.mjs tamper-demo 1420.2.265         # one node lies; every altered block is refused
+node bin/unswappable.mjs tamper-demo 1420.2.265         # one node's answers are altered before checking; each is refused
 node bin/unswappable.mjs check ./some-file 1420.2.265   # is this file one the channel released?
 npm test                                                       # unit tests for the record format and history chain
 ```
@@ -61,7 +61,7 @@ node bin/unswappable.mjs create-channel --name "My Tool"     # 0.0813 OKB once: 
 node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums github:you/my-tool@v1.2.3
 ```
 
-`--checksums` takes your published checksums, and every file must match them or nothing is published. It accepts any of these, comma-separated:
+`--checksums` takes your checksums, and every file must match them or nothing is published. It accepts any of these, comma-separated:
 - a URL, recorded as your outside source;
 - `github:owner/repo@tag`, GitHub's release-asset digests;
 - a local file. This is only a consistency check, recorded as an outside source only with `--checksums-url <where it is published>`.

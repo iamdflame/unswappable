@@ -1,5 +1,5 @@
 name: Unswappable publish
-description: Publish a release to an Unswappable channel. Pages and records go to TapeOut's DeWEB on X Layer, files to TapeRelay, and every file is checked against your published checksums first.
+description: Publish a release to an Unswappable channel. Pages and records go to TapeOut's DeWEB on X Layer, files to TapeRelay, and every file is checked against your own checksums first.
 branding:
   icon: check-circle
   color: blue

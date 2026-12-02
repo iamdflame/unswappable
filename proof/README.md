@@ -27,7 +27,7 @@ Real inputs only. Every release here was produced by someone else (OKX's `onchai
 
 ## 3. A node that lies
 
-[tamper-demo.txt](tamper-demo.txt) is an unedited run of `node bin/unswappable.mjs tamper-demo 1420.2.265`: one storage node is made to serve altered bytes, every altered object is refused because its SHA-256 no longer matches its name, and the genuine file is assembled from the other nodes and matches the X Layer record.
+[tamper-demo.txt](tamper-demo.txt) is an unedited run of `node bin/unswappable.mjs tamper-demo 1420.2.265`: the downloader alters every answer from one storage node before checking it, as a node that lies would send it (no node is changed; the alteration happens inside the downloader). Every altered object is refused because its SHA-256 no longer matches its name, and the genuine file is assembled from the other nodes and matches the X Layer record.
 
 ## Misses and limits
 

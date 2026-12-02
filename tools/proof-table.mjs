@@ -20,7 +20,8 @@ const blocksOf = (list) => list.reduce((a, d) => a + d.rows.reduce((x, r) => x +
 const published = cases.filter((c) => c.result === 'published');
 const refused = cases.filter((c) => c.result !== 'published' && c.result !== 'dry-run');
 const full = downloads.filter((d) => (d.kind ?? 'full') === 'full');
-const sched = downloads.filter((d) => d.kind === 'scheduled');
+// the workflow's runs: on its schedule, or started by hand (logged as 'manual' from 2 Dec 2026)
+const sched = downloads.filter((d) => d.kind === 'scheduled' || d.kind === 'manual');
 const fileRows = downloads.flatMap((d) => d.rows.map((r) => ({ ...r, at: d.at, version: d.version, kind: d.kind ?? 'full' })));
 const filesOk = fileRows.filter((r) => r.result === 'match').length;
 const failed = downloads.reduce((a, d) => a + (d.failedRequests || 0), 0);
@@ -61,11 +62,11 @@ ${sched.length ? `**Every six hours since, from GitHub's servers:** the [proof-l
 ` : ''}${sched.length ? `
 | Run | Release | File | Result | Time | Failed block requests |
 |---|---|---|---|---|---|
-${fileRows.filter((r) => r.kind === 'scheduled').slice(-12).reverse().map((r) => `| ${when(r.at)} | ${r.version} | ${r.name} | ${r.result} | ${r.seconds} s | ${r.failedRequests} |`).join('\n')}
+${fileRows.filter((r) => r.kind === 'scheduled' || r.kind === 'manual').slice(-12).reverse().map((r) => `| ${when(r.at)} | ${r.version} | ${r.name} | ${r.result} | ${r.seconds} s | ${r.failedRequests} |`).join('\n')}
 ` : ''}
 ## 3. A node that lies
 
-[tamper-demo.txt](tamper-demo.txt) is an unedited run of \`node bin/unswappable.mjs tamper-demo 1420.2.265\`: one storage node is made to serve altered bytes, every altered object is refused because its SHA-256 no longer matches its name, and the genuine file is assembled from the other nodes and matches the X Layer record.
+[tamper-demo.txt](tamper-demo.txt) is an unedited run of \`node bin/unswappable.mjs tamper-demo 1420.2.265\`: the downloader alters every answer from one storage node before checking it, as a node that lies would send it (no node is changed; the alteration happens inside the downloader). Every altered object is refused because its SHA-256 no longer matches its name, and the genuine file is assembled from the other nodes and matches the X Layer record.
 
 ## Misses and limits
 

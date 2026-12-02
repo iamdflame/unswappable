@@ -36,5 +36,8 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/iamdflame/unswappable.git"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
   }
 }

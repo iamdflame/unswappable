@@ -5,7 +5,7 @@
 // is the outside check: it is not ours, and it is not read from the channel. Every file is logged, misses beside hits, with
 // every failed block request (a refused block or a node that did not answer) counted per node.
 //
-//   node tools/proof-downloads.mjs --channel 1420.2.265 [--version v4.6.13] [--sample N] [--kind full|scheduled]
+//   node tools/proof-downloads.mjs --channel 1420.2.265 [--version v4.6.13] [--sample N] [--kind full|scheduled|manual]
 //
 // --sample N downloads only N files per run, rotating through every file of every release from run to run (the scheduled
 // GitHub Action uses it to keep checking without pulling every file each time). Appends one row per release to
@@ -21,8 +21,9 @@ import { downloadVerified } from '../src/shared/download.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { opt } = parseArgs(process.argv.slice(2));
 const channel = String(opt.channel || '');
-if (!/^\d+\.\d+\.\d+$/.test(channel)) { console.error('usage: proof-downloads --channel 1420.2.265 [--version v] [--sample N] [--kind full|scheduled]'); process.exit(2); }
-const kind = opt.kind === 'scheduled' ? 'scheduled' : 'full';
+if (!/^\d+\.\d+\.\d+$/.test(channel)) { console.error('usage: proof-downloads --channel 1420.2.265 [--version v] [--sample N] [--kind full|scheduled|manual]'); process.exit(2); }
+// scheduled: the workflow's six-hourly run; manual: the same workflow started by hand; full: every file of every release
+const kind = ['scheduled', 'manual'].includes(opt.kind) ? opt.kind : 'full';
 const sample = opt.sample ? Math.max(1, Number(opt.sample) | 0) : 0;
 const LOG = opt.log ? resolve(String(opt.log)) : join(ROOT, 'proof/downloads.jsonl');   // --log elsewhere for trial runs
 const logRow = async (row) => { await mkdir(dirname(LOG), { recursive: true }); await appendFile(LOG, JSON.stringify(row) + '\n'); };

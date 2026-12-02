@@ -8,7 +8,7 @@ const HELP = `unswappable <command>
   check <file> <channel>                         is this file one the channel released?
   site <circuit> [paths...]                      no-split-view check on any DeWEB site
   tamper-demo <channel> [--version v] [--file name] [--bad-node relay1]
-                                                 make one storage node lie; watch every altered block get refused
+                                                 alter one storage node's answers; watch each altered object get refused
   publish <dir> --version v [--channel c] [--title t] [--notes file.md] [--source url]
           [--checksums <url | file | github:owner/repo@tag>[,...]] [--checksums-url url] [--no-viewer] [--dry-run]
                                                  publish a release (needs .env; --dry-run needs nothing)

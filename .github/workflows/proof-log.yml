@@ -47,7 +47,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
-          node tools/proof-downloads.mjs --channel 1420.2.265 --sample 2 --kind scheduled | tee run.txt
+          node tools/proof-downloads.mjs --channel 1420.2.265 --sample 2 --kind ${{ github.event_name == 'schedule' && 'scheduled' || 'manual' }} | tee run.txt
           code=${PIPESTATUS[0]}
           echo "summary=$(tail -n 1 run.txt | cut -c1-180)" >> "$GITHUB_OUTPUT"
           exit $code

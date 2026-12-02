@@ -900,7 +900,7 @@ function landingView(r = {}) {
   const grid = h('section', { class: 'mv vigs' },
     h('h2', {}, 'A download page that proves every file.'),
     h('div', { class: 'vig-list' },
-      benefit(vig('vig-refused', 'The stroke of a download where one storage node lied: its altered blocks drawn struck through, and refused.'), 'A changed block never reaches you', 'Each block is re-hashed as it arrives. One that doesn’t match is refused, and nothing is saved.'),
+      benefit(vig('vig-refused', 'The stroke of a download where every answer from one storage node was altered: its altered blocks drawn struck through, and refused.'), 'A changed block never reaches you', 'Each block is re-hashed as it arrives. One that doesn’t match is refused, and nothing is saved.'),
       benefit(vig('vig-receipt', 'The receipt of a release, as X Layer returned it to the browser: its block, transaction, path and SHA-256.'), 'The record can’t be quietly rewritten', 'Each release is a dated transaction on X Layer, and its receipt is one click away on the page.', 'paper'),
       benefit(vig('vig-match', 'Check a file: a downloaded file dropped on the page fills its release’s outline, “This is the file they released.”'), 'Check any file you already have', h('span', {}, 'Drop it on the page: the same bytes draw the same stroke. ', link('/check', {}, 'Check a file'), '.'), 'paper')));
   const step = (n, t, p) => h('li', { class: 'step' }, h('span', { class: 'n', 'aria-hidden': 'true' }, String(n)), h('h3', {}, t), h('p', {}, p));
@@ -911,11 +911,11 @@ function landingView(r = {}) {
         h('h2', {}, 'Publish a release in one command.'),
         h('ol', { class: 'step-list' },
           step(1, 'Install the CLI', 'One command, from Unswappable’s own release.'),
-          step(2, 'Publish from your build', 'Every file must equal the checksums you already publish.'),
+          step(2, 'Publish from your build', 'Every file must equal your own checksums, or nothing is published.'),
           step(3, 'Share the page', 'Every visitor’s browser checks each block before it saves.')),
         h('div', { class: 'cta' }, link('/docs', { class: 'btn primary' }, 'Read the docs'), link('/pricing', { class: 'btn ghost' }, 'Pricing'))),
       terminal(TERM, 'Real output, from this repository’s CLI: a dry run plans the publish and sends nothing; verify re-runs every check a release page runs.')),
-    h('div', { class: 'pub-code' }, codeBlock(`# install the CLI, from Unswappable’s own release\n${INSTALL}\n\n# publish a release: every file must equal your published checksums\n${CMD.publish}`, 'shell')));
+    h('div', { class: 'pub-code' }, codeBlock(`# install the CLI, from Unswappable’s own release\n${INSTALL}\n\n# publish a release: every file must equal your own checksums\n${CMD.publish}`, 'shell')));
   const built = pages.builtOn({ landing: true });
   // the closing call to action, on the one accent colour, edge to edge
   const band = h('section', { class: 'band accent' }, h('div', { class: 'band-in' },
