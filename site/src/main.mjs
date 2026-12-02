@@ -424,6 +424,7 @@ function announce() {
   return h('div', { class: 'announce' }, h('p', {}, h('span', { class: 'ann-k' }, 'New'), ' Our own CLI is published with Unswappable too. ', h('a', { href: to }, 'Install it in one command', h('span', { 'aria-hidden': 'true' }, ' →'))));
 }
 const TALK = 'https://github.com/iamdflame/unswappable/issues/new';
+const X_URL = 'https://x.com/UnswappableHQ';   // the project's account on X
 /** the header's menus: [title, [[path or URL, name, one line], …]]; a URL opens outside this page */
 const menus = () => {
   const releases = S.here.channel === '1420.2.265' ? '/' : '/c/1420.2.265';
@@ -499,7 +500,7 @@ function footer(r = {}) {
       h('div', { class: 'foot-cli' }, h('p', { class: 'foot-k' }, 'Check it without this page, from your own terminal, with no key and no wallet:'), cmdLine(INSTALL), cmdLine(`unswappable verify ${ch}`), tierNote())),
     col('Product', link(releases, {}, 'Release pages'), link('/check', {}, 'Check a file'), link('/proof', {}, 'Proof log'), link('/pricing', {}, 'Pricing')),
     col('Developers', link('/docs', {}, 'Docs'), link('/docs/quick-start', {}, 'CLI'), link('/docs/action', {}, 'GitHub Action'), link('/docs/quick-start', {}, 'Verify from your terminal'), out(REPO_URL, 'Source')),
-    col('Project', link('/how', {}, 'How it works'), link('/security', {}, 'Security and limits'), link('/how/built-on', {}, 'Built on TapeOut'), out(TALK, 'Talk to us'), out(ISSUES, 'Contact (GitHub issues)')),
+    col('Project', link('/how', {}, 'How it works'), link('/security', {}, 'Security and limits'), link('/how/built-on', {}, 'Built on TapeOut'), out(TALK, 'Talk to us'), out(ISSUES, 'Contact (GitHub issues)'), out(X_URL, 'X: @UnswappableHQ')),
     col('Legal', link('/privacy', {}, 'Privacy'), link('/terms', {}, 'Terms'), h('span', { class: 'foot-note' }, 'The onchainos channel is an independent mirror, not affiliated with OKX.'))),
     h('div', { class: 'foot-base' }, h('p', {}, '© 2026 Unswappable. ', out(`${REPO_URL}/blob/main/LICENSE`, 'MIT license'), '. Pages and records live on X Layer, served by TapeKit; files on TapeRelay.')));
 }
