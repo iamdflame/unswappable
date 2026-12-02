@@ -1,6 +1,6 @@
 {
   "name": "unswappable",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "Software releases nobody can swap: a publisher's download page and files live on TapeOut (DeWEB + TapeRelay), each release is recorded on X Layer, and every visitor's browser checks the bytes before saving.",

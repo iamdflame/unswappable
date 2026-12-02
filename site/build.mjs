@@ -42,7 +42,7 @@ const r = await build({
 // the mark: 正 (Noto Serif SC Black's own five contours), four strokes inked and the last a traced outline
 const { zhengMarkSvg } = await import(new URL('./src/zheng.mjs', import.meta.url));
 // the announcement bar: Unswappable's own release, shipped through Unswappable, exactly as app.js draws it at runtime
-const announce = '<div class="announce"><p><span class="ann-k">New</span> Our own CLI is published with Unswappable too. <a href="#/r/v0.1.2">Install it in one command<span aria-hidden="true">&nbsp;→</span></a></p></div>';
+const announce = '<div class="announce"><p><span class="ann-k">New</span> Our own CLI is published with Unswappable too. <a href="#/r/v0.1.3">Install it in one command<span aria-hidden="true">&nbsp;→</span></a></p></div>';
 // the static header and hero icons are the same markup app.js draws (src/icons.mjs)
 const { ICON } = await import(new URL('./src/icons.mjs', import.meta.url));
 await writeFile(join(dist, 'index.html'), (await readFile(join(root, 'index.html'), 'utf8')).replace('<!--MARK-->', zhengMarkSvg({ cls: 'mark' })).replace('<!--ANNOUNCE-->', announce).replaceAll('<!--CHEV-->', ICON.chevron).replace('<!--EXT-->', '<svg class="ext" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5h5v5M9.2 2.8 2.8 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>'));

@@ -477,16 +477,20 @@ function header(r) {
 }
 document.addEventListener('click', (e) => { if (!e.target.closest?.('.nav-item')) closeMenus(); });
 
-const GATEWAY_TEXT = 'You opened TapeKit’s gateway tier (used by in-app and some private browsers): the page’s own files were checked by the gateway, not by your browser. The checks on this page still ran here; to rule out the gateway, open this address in a normal browser window, or run the command at the foot of this page.';
+// The gateway tier lives on the -open host, which always serves that tier: "open this address in a normal browser
+// window" could never get a visitor out of it (examiner 7). The note names and links the same page on the normal host.
+const normalHost = () => location.hostname.replace(/-open(\.tapekit\.org)$/i, '$1');
+const gatewayParts = (lead, cmd) => [lead, 'the page’s own files were checked by the gateway, not by your browser. The checks on this page still ran here; to rule out the gateway, open ',
+  h('a', { href: location.href.replace(location.hostname, normalHost()) }, normalHost()), ' in a regular browser window (not an in-app one), or run ', cmd, '.'];
 function tierNote() {
   const t = S.here.tier;
   if (t === 'browser') return h('p', { class: 'tier ok' }, 'This page’s own files were also checked against X Layer by TapeKit in your browser before it ran.');
-  if (t === 'gateway') return h('p', { class: 'tier warn' }, GATEWAY_TEXT.replace('the command at the foot of this page', 'the command above'));
+  if (t === 'gateway') return h('p', { class: 'tier warn' }, ...gatewayParts('You opened TapeKit’s gateway tier (used by in-app and some private browsers): ', 'the command above'));
   if (t === 'loading') return h('p', { class: 'tier warn' }, 'This browser could not confirm that TapeKit checked this page’s own files before it ran. The checks on this page ran in your browser; to rule out the page itself, run the command above.');
   return h('p', { class: 'tier warn' }, 'This copy of the page is not served by TapeKit, so its own code was not checked against X Layer. The checks on this page ran in your browser; to rule out the page itself, run the command above.');
 }
 /** on the gateway tier the note also stands beside the checks, where a visitor reads them, not only in the footer */
-const gatewayNote = () => (S.here.tier === 'gateway' ? h('p', { class: 'tier warn up' }, h('strong', {}, 'Gateway tier. '), GATEWAY_TEXT.replace(/^You opened TapeKit’s gateway tier \(used by in-app and some private browsers\): /, 'You opened this page through TapeKit’s gateway (in-app and some private browsers do): ')) : null);
+const gatewayNote = () => (S.here.tier === 'gateway' ? h('p', { class: 'tier warn up' }, h('strong', {}, 'Gateway tier. '), ...gatewayParts('You opened this page through TapeKit’s gateway (in-app and some private browsers do): ', 'the command at the foot of this page')) : null);
 
 function footer(r = {}) {
   const ch = r.chan || S.here.channel || '<channel>';

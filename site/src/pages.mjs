@@ -22,8 +22,8 @@ export function proofTotals() {
   return { files, matched, blocks, failed, releases: published.length, refused: proof.cases.length - published.length, tamper: proof.tamper, latest: published[published.length - 1] || null };
 }
 
-// Unswappable's own release, shipped through Unswappable: channel 1419.2.265 at #/r/v0.1.2, and the same tarball on GitHub
-export const OWN = { version: 'v0.1.2', tgz: `${REPO}/releases/download/v0.1.2/unswappable-0.1.2.tgz`, github: `${REPO}/releases/tag/v0.1.2` };
+// Unswappable's own release, shipped through Unswappable: channel 1419.2.265 at #/r/v0.1.3, and the same tarball on GitHub
+export const OWN = { version: 'v0.1.3', tgz: `${REPO}/releases/download/v0.1.3/unswappable-0.1.3.tgz`, github: `${REPO}/releases/tag/v0.1.3` };
 export const INSTALL = `npm i -g ${OWN.tgz}`;
 /** every command in two forms: 'npm' (the installed CLI) and 'clone' (the README's node bin/unswappable.mjs) */
 export function commands(form = 'npm') {

@@ -32,10 +32,10 @@ flowchart LR
 
 ## Try it
 
-Install the CLI from its own release (shipped through Unswappable: [v0.1.2 on the product's channel](https://1419-2-265.tapekit.org/#/r/v0.1.2)):
+Install the CLI from its own release (shipped through Unswappable: [v0.1.3 on the product's channel](https://1419-2-265.tapekit.org/#/r/v0.1.3)):
 
 ```bash
-npm i -g https://github.com/iamdflame/unswappable/releases/download/v0.1.2/unswappable-0.1.2.tgz
+npm i -g https://github.com/iamdflame/unswappable/releases/download/v0.1.3/unswappable-0.1.3.tgz
 unswappable verify 1420.2.265
 ```
 
@@ -71,7 +71,7 @@ node bin/unswappable.mjs publish ./dist --version v1.2.3 --checksums github:you/
 ### From a GitHub release workflow
 
 ```yaml
-- uses: iamdflame/unswappable@v0.1.2
+- uses: iamdflame/unswappable@v0.1.3
   with:
     dir: dist
     channel: 12.2.265        # your channel's circuit name, from create-channel
