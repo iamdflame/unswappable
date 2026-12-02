@@ -62,14 +62,14 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          mkdir -p "$RUNNER_TEMP/proof" && cp proof/* "$RUNNER_TEMP/proof/"
+          mkdir -p "$RUNNER_TEMP/proof" && cp -r proof/. "$RUNNER_TEMP/proof/"   # -r: proof/ holds folders too (review/)
           if git rev-parse --verify --quiet origin/proof-log > /dev/null; then
             git checkout --quiet -f -B proof-log origin/proof-log
           else
             git checkout --quiet -f --orphan proof-log
             git rm -r --cached --quiet .
           fi
-          mkdir -p proof && cp "$RUNNER_TEMP"/proof/* proof/
+          mkdir -p proof && cp -r "$RUNNER_TEMP"/proof/. proof/
           git add proof
           if [ "$OUTCOME" = "success" ]; then msg="proof: ${SUMMARY:-scheduled check}"; else msg="proof: MISS, ${SUMMARY:-the scheduled check failed}"; fi
           git commit --quiet -m "$msg" && git push --quiet origin proof-log

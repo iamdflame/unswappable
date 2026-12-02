@@ -32,6 +32,11 @@ const misses = [
   ...refused.map((c) => ({ at: c.at, what: `publishing ${c.repo} ${c.tag}`, result: c.result, why: c.why })),
 ].sort((a, b) => a.at.localeCompare(b.at));
 const served = servedOf(downloads);
+// Runs whose check finished but whose row never reached the log: named here so a gap is shown, never hidden. Their
+// results are in the public Actions logs.
+const UNLOGGED = [
+  { at: '2026-12-02T06:47Z', run: 46827358720 }, { at: '2026-12-02T12:41Z', run: 46883589890 }, { at: '2026-12-02T18:38Z', run: 46942596839 },
+];
 const schedRuns = [...new Set(sched.map((d) => d.at.slice(0, 16)))].length;
 
 const md = `# Proof log
@@ -71,7 +76,8 @@ ${fileRows.filter((r) => r.kind === 'scheduled' || r.kind === 'manual').slice(-1
 ## Misses and limits
 
 ${misses.length ? `| When | What | Result | Why |\n|---|---|---|---|\n${misses.map((m) => `| ${when(m.at)} | ${m.what} | ${m.result} | ${String(m.why || '').replace(/\|/g, '/').slice(0, 200)} |`).join('\n')}\n` : `- **No misses yet**, in a small sample: ${cases.length} release(s) from one publisher. A refused release, a mismatched file, an unreadable channel or a failed block request will appear here as it happens. Nothing is removed from the raw logs.\n`}- **Who served the blocks:** ${Object.entries(served).map(([k, v]) => `${k} ×${num(v)}`).join(', ') || 'none'}. The downloader asks nodes in order and moves on only when one fails, so the fallback shows up here only when a node is down. The tamper demo exercises it on purpose.
-- **TapeRelay is in its test period:** five nodes, all run by the TapeOut team.
+${UNLOGGED.length ? `- **${UNLOGGED.length} workflow runs are not in this log:** ${UNLOGGED.map((u) => `[${u.at.slice(11, 16)} UTC on ${u.at.slice(8, 10)} Dec](${REPO}/actions/runs/${u.run})`).join(', ')}. Each run's own log reports "2/2 file(s) downloaded through TapeRelay are byte-identical to GitHub's own SHA-256", but a workflow bug (copying proof/ without -r, after a folder was added to it) stopped it committing its row. Fixed on 2 Dec 2026.
+` : ''}- **TapeRelay is in its test period:** five nodes, all run by the TapeOut team.
 - **A match means the file is the one the publisher published**, not that the software is safe.
 `;
 await writeFile(join(ROOT, 'proof/README.md'), md);

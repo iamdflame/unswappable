@@ -33,5 +33,6 @@ Real inputs only. Every release here was produced by someone else (OKX's `onchai
 
 - **No misses yet**, in a small sample: 2 release(s) from one publisher. A refused release, a mismatched file, an unreadable channel or a failed block request will appear here as it happens. Nothing is removed from the raw logs.
 - **Who served the blocks:** relay1 ×405. The downloader asks nodes in order and moves on only when one fails, so the fallback shows up here only when a node is down. The tamper demo exercises it on purpose.
+- **3 workflow runs are not in this log:** [06:47 UTC on 02 Dec](https://github.com/iamdflame/unswappable/actions/runs/46827358720), [12:41 UTC on 02 Dec](https://github.com/iamdflame/unswappable/actions/runs/46883589890), [18:38 UTC on 02 Dec](https://github.com/iamdflame/unswappable/actions/runs/46942596839). Each run's own log reports "2/2 file(s) downloaded through TapeRelay are byte-identical to GitHub's own SHA-256", but a workflow bug (copying proof/ without -r, after a folder was added to it) stopped it committing its row. Fixed on 2 Dec 2026.
 - **TapeRelay is in its test period:** five nodes, all run by the TapeOut team.
 - **A match means the file is the one the publisher published**, not that the software is safe.
