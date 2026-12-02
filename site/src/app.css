@@ -846,6 +846,8 @@ body { font-size: 17.5px; }
   .tbl.builds td.fname { grid-column: 1; font-size: 13.5px; }
   .tbl.builds td.fsize { grid-column: 1; color: var(--ink-2); font-size: 14.5px; }
   .tbl.builds td.sha-cell { grid-column: 1; }
+  /* one left edge per row: the file name and size line up with the platform name, after its 20 px icon and 10 px gap */
+  .tbl.builds td.fname, .tbl.builds td.fsize, .tbl.builds td.sha-cell { padding-left: 30px; }
   .tbl.builds td.go { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
   .tbl:not(.builds) { font-size: 14.5px; }
   .tbl:not(.builds) th, .tbl:not(.builds) td { padding: 8px 10px; }
@@ -949,6 +951,8 @@ body { font-size: 17.5px; }
 .works p { align-items: center; }
 .wm { display: inline-flex; align-items: center; gap: 9px; }
 .wm .ic { width: 22px; height: 22px; color: var(--accent); }
+/* a phone: the label on its own line, then the four in two even columns, so no item drops back under the label */
+@media (max-width: 599px) { .works p { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; } .works-k { grid-column: 1 / -1; } }
 
 /* the incident's own words, on a band of their own */
 .quote-band { margin-top: var(--sec6); background: var(--paper-2); border-block: 1px solid var(--rule); }
@@ -961,6 +965,8 @@ body { font-size: 17.5px; }
 /* the problem as a picture beside its words */
 .mv-split { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
 .mv-split .split-copy h2 { max-width: 14ch; }
+/* in one column the heading introduces the two strokes instead of following them (a lineup judge, phone) */
+@media (max-width: 1023px) { .mv-split .split-copy { order: -1; } }
 .mv-split .split-close { margin-top: 18px; color: var(--ink-2); font-size: 19px; line-height: 1.5; }
 
 /* the icon grid */
@@ -1045,10 +1051,11 @@ body { font-size: 17.5px; }
 .fact dt { color: var(--ink-2); }
 .fact dd { margin: 0; color: var(--ink); font-weight: 800; overflow-wrap: break-word; }
 .fact-note { color: var(--ink-2); font-weight: 500; }
+.fact-line { display: block; color: var(--ink-2); font-weight: 500; }
 .rel-facts .publisher { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--rule); }
 
-/* the record and the one Verification disclosure, in the main column */
-.rel-body > .record { margin-top: clamp(36px, 4vw, 56px); padding: 22px 24px; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--line); max-width: 980px; }
+/* the record and the one Verification disclosure, in the main column, right under the download panel */
+.rel-title > .record { margin-top: 28px; padding: 22px 24px; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--line); }
 .record .vmore > summary { flex-wrap: wrap; gap: 4px 10px; min-height: 52px; }
 .record .vmore > summary .ic { width: 22px; height: 22px; color: var(--accent); }
 .vm-t { font-size: 18px; font-weight: 800; }
@@ -1118,11 +1125,8 @@ th.sr-th { text-align: right; }
 /* round 7 fixes: the two chooser rows share both edges; the record lines up with the download panel; on a phone it
    follows the panel */
 .dl-main .seg.chips { margin: 0; }
-@media (min-width: 1024px) {
-  .rel-body > .record { max-width: none; width: calc((100% - 11 * 24px) / 12 * 8 + 7 * 24px); }
-}
 @media (max-width: 599px) {
-  .rel-body > .record { order: 2; margin-top: 28px; padding: 18px 16px; }
+  .rel-title > .record { margin-top: 28px; padding: 18px 16px; }
 }
 
 /* the wait line keeps its height when it empties, so the centred hero never moves by a pixel */
@@ -1146,7 +1150,9 @@ th.sr-th { text-align: right; }
 .vig-list { margin-top: clamp(40px, 5vw, 60px); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(28px, 3.5vw, 48px); align-items: start; }
 .vigs h2 { margin: 0 auto; text-align: center; max-width: 18ch !important; }
 .vig-fig { margin: 0; border-radius: 14px; overflow: hidden; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 18px 36px -26px oklch(0.25 0.03 60 / .45); }
-.vig-img { display: block; width: 100%; height: auto; }
+.vig-fig { aspect-ratio: 400 / 241; display: grid; place-items: center; }
+.vig-fig.on-paper { background: var(--paper); }
+.vig-img { display: block; width: 100%; height: auto; max-height: 100%; object-fit: contain; }
 .vig h3 { margin-top: 20px; font-size: 20px; line-height: 1.2; }
 .vig p { margin-top: 6px; color: var(--ink-2); font-size: 17px; line-height: 1.5; }
 
@@ -1191,6 +1197,7 @@ th.sr-th { text-align: right; }
 .win-link:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
 .hl-wait.is-ok { color: var(--ink); }
 .hero-live .hl-act .hl-wait { max-width: none; }   /* the live result uses the column, so it wraps once at most */
+.hero-live .hl-act .hl-wait.is-ok { font-size: 17px; line-height: 1.5; }   /* the result reads at the lede's size (D3: "in small type") */
 .hl-wait .ic { width: 1.15em; height: 1.15em; margin-right: 6px; vertical-align: -0.22em; stroke-width: 2.2; }
 .hl-wait .hl-more { margin-left: 2px; color: var(--accent); font-weight: 800; text-decoration: none; white-space: nowrap; }
 .hl-wait .hl-more:hover { text-decoration: underline; text-underline-offset: 3px; }

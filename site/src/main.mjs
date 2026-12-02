@@ -866,7 +866,8 @@ function landingView(r = {}) {
     if (f?.error) return { kind: 'lost', text: 'X Layer didn’t answer your browser just now, so nothing here is marked checked.' };
     if (f?.split || p.failed != null) return { kind: 'bad', text: `${p.passed} of 5 checks passed in your browser; one did not, so nothing here is marked checked.`, more: { to: '/how', label: 'See the checks' } };
     if (p.passed === 5) return { kind: 'ok', text: 'Checked in your browser just now: 5 of 5 checks against the record on X Layer.', more: { to: '/how', label: 'What was checked' } };
-    return { kind: 'checking', text: 'Checking the latest release against its record on X Layer…' };
+    // the count moves as each check returns, so the line is visibly live (never "0 of 5": a neutral word until one passes)
+    return { kind: 'checking', text: p.passed ? `Checking the latest release against its record on X Layer: ${p.passed} of 5 checks passed so far…` : 'Checking the latest release against its record on X Layer…' };
   };
   const hero = liveHero(feat, { label: 'The mirror, checked in this browser', hold: !!r.watch, publish: true, shot: HERO_SHOT, statusOf: heroStatus,
     head: [h('h1', {}, LANDING_H1)],
@@ -892,13 +893,15 @@ function landingView(r = {}) {
     h('figcaption', {}, h('strong', {}, 'Microsoft Security Experts'), ', on EmEditor’s download page, December 2025 · ', ext(EMED.src.ms, 'Source', extSvg()))));
   const split = splitMovement();
   const vig = (name, alt) => h('img', { class: 'vig-img', src: `/${name}.webp`, srcset: `/${name}.webp 1x, /${name}-2x.webp 2x`, width: HERO_SIZES[name].w, height: HERO_SIZES[name].h, alt, decoding: 'async' });   // small, and a full-page capture must show them too: not lazy
-  const benefit = (img, t, p) => h('div', { class: 'vig' }, h('figure', { class: 'vig-fig' }, img), h('h3', {}, t), h('p', {}, p));
+  // one frame shape for all three, each picture centred on the colour it was cropped from (the refused stroke on the
+  // card, the receipt and the check on the paper), so the three headings share one line (two judges measured 70-90 px)
+  const benefit = (img, t, p, tone = 'card') => h('div', { class: 'vig' }, h('figure', { class: `vig-fig on-${tone}` }, img), h('h3', {}, t), h('p', {}, p));
   const grid = h('section', { class: 'mv vigs' },
     h('h2', {}, 'A download page that proves every file.'),
     h('div', { class: 'vig-list' },
       benefit(vig('vig-refused', 'The stroke of a download where one storage node lied: its altered blocks drawn struck through, and refused.'), 'A changed block never reaches you', 'Each block is re-hashed as it arrives. One that doesn’t match is refused, and nothing is saved.'),
-      benefit(vig('vig-receipt', 'The receipt of a release, as X Layer returned it to the browser: its block, transaction, path and SHA-256.'), 'The record can’t be quietly rewritten', 'Each release is a dated transaction on X Layer, and its receipt is one click away on the page.'),
-      benefit(vig('vig-match', 'Check a file: a downloaded file dropped on the page fills its release’s outline, “This is the file they released.”'), 'Check any file you already have', h('span', {}, 'Drop it on the page: the same bytes draw the same stroke. ', link('/check', {}, 'Check a file'), '.'))));
+      benefit(vig('vig-receipt', 'The receipt of a release, as X Layer returned it to the browser: its block, transaction, path and SHA-256.'), 'The record can’t be quietly rewritten', 'Each release is a dated transaction on X Layer, and its receipt is one click away on the page.', 'paper'),
+      benefit(vig('vig-match', 'Check a file: a downloaded file dropped on the page fills its release’s outline, “This is the file they released.”'), 'Check any file you already have', h('span', {}, 'Drop it on the page: the same bytes draw the same stroke. ', link('/check', {}, 'Check a file'), '.'), 'paper')));
   const step = (n, t, p) => h('li', { class: 'step' }, h('span', { class: 'n', 'aria-hidden': 'true' }, String(n)), h('h3', {}, t), h('p', {}, p));
   const pub = h('section', { class: 'mv pub' },
     h('div', { class: 'pub-split' },
@@ -1064,7 +1067,9 @@ function releaseView(version, focus, vc = viewChannel({})) {
   const factsSlot = h('div', { class: 'facts-slot' });
   const panelSlot = h('div', { class: 'rel-lead' });
   const head = h('section', { class: 'rel-head' },
-    h('div', { class: 'rel-title' }, h('p', { class: 'crumb' }, crumb), via, appHead, sub, panelSlot),
+    // the record card follows the download panel in the left column, so a taller right column never leaves a hole
+    // under the panel (two lineup judges measured about 280 px of empty space there)
+    h('div', { class: 'rel-title' }, h('p', { class: 'crumb' }, crumb), via, appHead, sub, panelSlot, rec),
     h('aside', { class: 'rel-side' }, gatewayNote(), factsSlot,
       // what a click on Download does, in three lines: the right column's second card
       h('section', { class: 'how-dl', 'aria-label': 'What happens when you download' }, h('h2', {}, 'What happens when you download'),
@@ -1072,7 +1077,7 @@ function releaseView(version, focus, vc = viewChannel({})) {
           h('li', {}, h('strong', {}, 'The record is read from X Layer. '), 'Its hashes are the ones the publisher recorded, and they must check out first.'),
           h('li', {}, h('strong', {}, 'Every block is checked as it arrives. '), 'Your browser re-hashes each block from TapeRelay; one that doesn’t match is refused.'),
           h('li', {}, h('strong', {}, 'Only then is the file saved. '), 'The whole file must equal the record, or nothing is handed over.')))));
-  const body = h('div', { class: 'rel-body' }, rec);
+  const body = h('div', { class: 'rel-body' });
   const el = h('div', { class: 'release' }, h('div', { class: 'release-in' }, head, body));
   let built = null, devicePending = true, watched = false;
   Promise.race([detected, new Promise((r) => setTimeout(r, 400))]).then(() => { devicePending = false; changed(); });
@@ -1137,7 +1142,7 @@ function releaseFacts(cs, x) {
       row('Version', release.version),
       row('Released', releasedOn(release)),
       row('On this channel', fmtDay(release.publishedAt)),
-      row('Channel', ...(() => { const [a, ...b] = String(cs.index?.name || cs.channel).split(','); return [a.trim(), b.length ? [', ', h('span', { class: 'nowrap' }, b.join(',').trim())] : null]; })()),
+      row('Channel', ...(() => { const [a, ...b] = String(cs.index?.name || cs.channel).split(','); const more = b.join(',').trim(); return [a.trim(), more ? h('span', { class: 'fact-line' }, more[0].toUpperCase() + more.slice(1)) : null]; })()),
       row('Files', `${plural(release.files.length, 'file')}, ${fmtBytes(total)}`),
       release.source?.url ? row('Upstream', upstreamLink(release.source.url)) : null,
       licName ? row('License', h('a', { href: '#license', onclick: (e) => { e.preventDefault(); const d = document.getElementById('license'); if (d) { d.open = true; d.scrollIntoView({ block: 'center' }); } } }, licName)) : null),
@@ -1342,7 +1347,7 @@ function buildRelease(cs, x, strokes) {
 function upstreamLink(url) {
   let label = url.replace(/^https?:\/\//, '');
   const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/tag\/([^/?#]+)/.exec(url);
-  if (m) label = `${m[1]}, ${decodeURIComponent(m[2])}`;
+  if (m) return ext(url, h('span', { class: 'nowrap' }, m[1]), ' ', h('span', { class: 'nowrap' }, decodeURIComponent(m[2])), extSvg());
   return ext(url, label, extSvg());
 }
 

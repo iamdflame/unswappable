@@ -40,7 +40,8 @@ export function commands(form = 'npm') {
   };
 }
 export const CMD = commands('npm');
-export const YAML = `- uses: iamdflame/unswappable@v1
+// pinned to the exact release, as the README is: no moving tag to keep up to date
+export const YAML = `- uses: iamdflame/unswappable@${OWN.version}
   with:
     dir: dist
     channel: 12.2.265        # your channel's circuit name, from create-channel
