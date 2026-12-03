@@ -6,6 +6,7 @@
 
 - **Live:** https://1419-2-265.tapekit.org/ (the product) · https://1420-2-265.tapekit.org/ (a real release channel: OKX's onchainos CLI, independent mirror, not affiliated with OKX)
 - **Proof on real releases:** 32 of 32 files of OKX's onchainos v4.6.12 and v4.6.13, downloaded back through TapeRelay, are byte-identical to the SHA-256 GitHub publishes for each asset. Misses and limits are listed beside the hits: [proof/README.md](proof/README.md). A GitHub Action re-checks two files every six hours from GitHub's own servers and logs hits and misses to the [proof-log branch](https://github.com/iamdflame/unswappable/blob/proof-log/proof/README.md).
+- **Demo video (2:49):** [watch it on Google Drive](https://drive.google.com/file/d/11DOEsmiiar5N-z1iNcELa2h7zqX3Y9PV/view?usp=sharing): a real download checking itself block by block, a storage node that lies and gets refused, and a release published in one command.
 - **Check a channel yourself, no key and no wallet:** `node bin/unswappable.mjs verify 1420.2.265`
 - **Follow:** [@UnswappableHQ on X](https://x.com/UnswappableHQ)
 
