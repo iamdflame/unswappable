@@ -2,7 +2,7 @@
 
 Real inputs only. Every release here was produced by someone else (OKX's `onchainos` CLI, mirrored as an independent channel, not affiliated with OKX), and every result is checked against something we don't control: the SHA-256 values OKX publishes in its own `checksums.txt`, and the digest GitHub computes for each release asset. This page is generated from the raw logs next to it by `node tools/proof-table.mjs`.
 
-**So far:** 2 release(s) published, 0 refused. 118 of 118 file download(s) through TapeRelay came back byte-identical to GitHub's own SHA-256. 0 failed block request(s) in 1,508 block(s). 0 miss(es), all listed below.
+**So far:** 2 release(s) published, 0 refused. 120 of 120 file download(s) through TapeRelay came back byte-identical to GitHub's own SHA-256. 0 failed block request(s) in 1,510 block(s). 0 miss(es), all listed below.
 
 ## 1. Publishing: every file must equal the publisher's own SHA-256 before anything is recorded
 
@@ -24,10 +24,12 @@ Real inputs only. Every release here was produced by someone else (OKX's `onchai
 | v4.6.12 | 2026-12-01 | 16 | 16/16 | 190.4 MB | 202 | 0 | relay1 ×202 |
 | v4.6.13 | 2026-12-01 | 16 | 16/16 | 194.1 MB | 203 | 0 | relay1 ×203 |
 
-**Every six hours since, from GitHub's servers:** the [proof-log workflow](https://github.com/iamdflame/unswappable/actions/workflows/proof-log.yml) downloads two files, rotating through every file of every release, and commits the result to the [proof-log branch](https://github.com/iamdflame/unswappable/blob/proof-log/proof/README.md). 43 run(s) of the workflow so far (scheduled, or started by hand), 2026-12-01 16:49 UTC to 2026-12-12 12:34 UTC: 86 of 86 file(s) matched.
+**Every six hours since, from GitHub's servers:** the [proof-log workflow](https://github.com/iamdflame/unswappable/actions/workflows/proof-log.yml) downloads two files, rotating through every file of every release, and commits the result to the [proof-log branch](https://github.com/iamdflame/unswappable/blob/proof-log/proof/README.md). 44 run(s) of the workflow so far (scheduled, or started by hand), 2026-12-01 16:49 UTC to 2026-12-12 18:31 UTC: 88 of 88 file(s) matched.
 
 | Run | Release | File | Result | Time | Failed block requests |
 |---|---|---|---|---|---|
+| 2026-12-12 18:31 UTC | v4.6.13 | workflows.tar.gz | match | 0.5 s | 0 |
+| 2026-12-12 18:31 UTC | v4.6.13 | workflows-checksums.txt | match | 1.2 s | 0 |
 | 2026-12-12 12:34 UTC | v4.6.13 | onchainos-x86_64-unknown-linux-musl | match | 4.2 s | 0 |
 | 2026-12-12 12:34 UTC | v4.6.13 | onchainos-x86_64-unknown-linux-gnu | match | 7.6 s | 0 |
 | 2026-12-12 06:39 UTC | v4.6.13 | onchainos-x86_64-pc-windows-msvc.exe | match | 3.9 s | 0 |
@@ -38,8 +40,6 @@ Real inputs only. Every release here was produced by someone else (OKX's `onchai
 | 2026-12-11 18:32 UTC | v4.6.13 | onchainos-armv7-unknown-linux-musleabihf | match | 5.6 s | 0 |
 | 2026-12-11 12:36 UTC | v4.6.13 | onchainos-armv7-unknown-linux-gnueabihf | match | 2.9 s | 0 |
 | 2026-12-11 12:36 UTC | v4.6.13 | onchainos-aarch64-unknown-linux-musl | match | 4.2 s | 0 |
-| 2026-12-11 06:43 UTC | v4.6.13 | onchainos-aarch64-unknown-linux-gnu | match | 3.4 s | 0 |
-| 2026-12-11 06:43 UTC | v4.6.13 | onchainos-aarch64-pc-windows-msvc.exe | match | 5 s | 0 |
 
 ## 3. A node that lies
 
@@ -48,7 +48,7 @@ Real inputs only. Every release here was produced by someone else (OKX's `onchai
 ## Misses and limits
 
 - **No misses yet**, in a small sample: 2 release(s) from one publisher. A refused release, a mismatched file, an unreadable channel or a failed block request will appear here as it happens. Nothing is removed from the raw logs.
-- **Who served the blocks:** relay1 ×1,508. The downloader asks nodes in order and moves on only when one fails, so the fallback shows up here only when a node is down. The tamper demo exercises it on purpose.
+- **Who served the blocks:** relay1 ×1,510. The downloader asks nodes in order and moves on only when one fails, so the fallback shows up here only when a node is down. The tamper demo exercises it on purpose.
 - **3 workflow runs are not in this log:** [06:47 UTC on 02 Dec](https://github.com/iamdflame/unswappable/actions/runs/46827358720), [12:41 UTC on 02 Dec](https://github.com/iamdflame/unswappable/actions/runs/46883589890), [18:38 UTC on 02 Dec](https://github.com/iamdflame/unswappable/actions/runs/46942596839). Each run's own log reports "2/2 file(s) downloaded through TapeRelay are byte-identical to GitHub's own SHA-256", but a workflow bug (copying proof/ without -r, after a folder was added to it) stopped it committing its row. Fixed on 2 Dec 2026.
 - **TapeRelay is in its test period:** five nodes, all run by the TapeOut team.
 - **A match means the file is the one the publisher published**, not that the software is safe.
